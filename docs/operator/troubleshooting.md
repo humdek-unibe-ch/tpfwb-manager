@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-12-16 (scheduler row: `SCHEDULED_JOBS_LIMIT` and `CACHE_PREFIX_SEED`); 2026-12-14 (rebrand close-out: old short names renamed, D296); 2026-06-16 (scheduler row: 2026-11-28)
+Last verified: 2026-12-18
 Source of truth: `apps/cli/src/actions.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
 
 Symptom-first triage. Start with the two diagnostics that cover most cases, then
@@ -167,8 +167,10 @@ docker compose -f <root>/instances/website1/compose.yaml \
   exec backend php bin/console tpfwb:maintenance --disable
 ```
 
-- If `TPFWB_MAINTENANCE_MODE` is set in the instance `.env`, the env switch
-  wins — clear it there and restart the backend.
+- Maintenance is the lock file `var/maintenance_mode.lock` (created at run time)
+  in the backend container; there is no env switch.
+  `docker compose exec backend php bin/console tpfwb:maintenance --format=json`
+  shows the state; `tpfwb:maintenance --disable` ends it.
 
 ## CMS admin shows safe mode / plugins missing
 
@@ -179,8 +181,10 @@ recovery switch for a bad plugin.
 tpfwb-manager instance safe-mode disable website1   # re-enable plugins once healthy
 ```
 
-If `TPFWB_DISABLE_PLUGINS` is set in `.env`, that env switch forces safe mode
-on regardless — clear it there. Detail: [safe mode & recovery](safe-mode-and-recovery.md).
+Plugin safe mode is the lock file `var/plugin_safe_mode.lock` (created at run
+time); there is no env switch.
+`docker compose exec backend php bin/console tpfwb:safe-mode --disable` ends it.
+Detail: [safe mode & recovery](safe-mode-and-recovery.md).
 
 ## "Could not check advisories" in the CMS
 
