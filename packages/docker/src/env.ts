@@ -266,6 +266,13 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     AUTH_2FA_WINDOW: '15minutes',
     AUTH_RECOVERY_MAX_REQUESTS: '3',
     AUTH_RECOVERY_WINDOW: '1hour',
+    // The backend is reached only through the instance network (the frontend
+    // BFF and the mobile preview proxy), which forward the visitor address as
+    // X-Forwarded-For; trusting the private ranges lets the per-address sign-in
+    // limit see the visitor (rule 4.12, F523); the backend publishes no port,
+    // so nothing outside the instance network reaches it. Operator overrides
+    // keep working as for the other entries.
+    SYMFONY_TRUSTED_PROXIES: '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
     // Browser traffic normally reaches the API through the frontend BFF (same
     // origin), but the backend ALSO validates the request Origin for CORS and
     // CSRF. Localhost tooling is always allowed; a production instance also

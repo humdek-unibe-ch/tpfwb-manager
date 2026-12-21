@@ -204,6 +204,29 @@ describe('plugin trust env (verification chain, security)', () => {
   });
 });
 
+describe('trusted proxies (per-address sign-in limit, F523)', () => {
+  const privateRanges = '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16';
+
+  it('sets the trusted proxies to the private ranges', () => {
+    const env = buildInstanceEnv(input);
+    expect(env.SYMFONY_TRUSTED_PROXIES).toBe(privateRanges);
+  });
+
+  it('lets the operator override the trusted proxies', () => {
+    const env = buildInstanceEnv({
+      ...input,
+      envOverrides: { SYMFONY_TRUSTED_PROXIES: '172.30.0.0/16' },
+    });
+    expect(env.SYMFONY_TRUSTED_PROXIES).toBe('172.30.0.0/16');
+    expect(MANAGER_CONTROLLED_ENV_KEYS).not.toContain('SYMFONY_TRUSTED_PROXIES');
+  });
+
+  it('writes the default private ranges into the rendered dotenv', () => {
+    const dotenv = renderDotEnv(buildInstanceEnv(input));
+    expect(dotenv).toContain(`SYMFONY_TRUSTED_PROXIES=${privateRanges}`);
+  });
+});
+
 describe('auth brute-force limits (backend rate limiter)', () => {
   it('lists every limit with the backend defaults so operators can see and tune them', () => {
     const env = buildInstanceEnv(input);

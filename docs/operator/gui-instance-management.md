@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `1.4.7+`)
-Last verified: 2026-12-16 (instance env: `SCHEDULED_JOBS_LIMIT` and `CACHE_PREFIX_SEED`); 2026-12-14 (rebrand close-out: old short names renamed, D296); 2026-06-16 (scheduler settings: 2026-11-28)
+Last verified: 2026-12-21 (instance env: `SYMFONY_TRUSTED_PROXIES`); 2026-12-16 (instance env: `SCHEDULED_JOBS_LIMIT` and `CACHE_PREFIX_SEED`); 2026-12-14 (rebrand close-out: old short names renamed, D296); 2026-06-16 (scheduler settings: 2026-11-28)
 Source of truth: `packages/docker/src/env.ts`, `apps/web/src/server.ts`, `apps/web/src/instances.ts`, `apps/web/src/jobs.ts`, `apps/web/src/poller.ts`, `apps/web/src/ui/features/manager/`, `apps/web/src/ui/lib/manager-events.ts`
 
 The web UI is **one operations console** that manages the full instance
@@ -178,8 +178,17 @@ manager version + self-update status, and the **Instances** section.
   default `15` per `15minutes`), `AUTH_2FA_MAX_ATTEMPTS` / `AUTH_2FA_WINDOW`
   (wrong 2FA codes, default `15` per `15minutes`) and
   `AUTH_RECOVERY_MAX_REQUESTS` / `AUTH_RECOVERY_WINDOW` (password-reset emails
-  per address, default `3` per `1hour`). Write windows without spaces
+  per address, default `3` per `1hour`).   Write windows without spaces
   (`30minutes`, `2hours`).
+  `SYMFONY_TRUSTED_PROXIES` is editable here too: it lists the addresses Symfony
+  trusts as proxies (default
+  `127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`, the private ranges).
+  The backend is reached only through the instance network, where the frontend
+  BFF and the mobile preview proxy forward the visitor address as
+  `X-Forwarded-For`. Trusting those ranges lets the per-address sign-in limit
+  see the visitor. The backend publishes no port, so nothing outside the
+  instance network reaches it. An operator who puts another proxy in front
+  of the instance can set a tighter or different range here.
   The **scheduler loop** is editable too (manager 1.8.0 and later):
   `SCHEDULED_JOBS_TICK_SECONDS` (the longest pause between two checks for due
   jobs, default `60`) and `SCHEDULED_JOBS_CONCURRENCY` (how many due jobs run at
