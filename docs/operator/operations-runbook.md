@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-12-14 (rebrand close-out: old short names renamed, D296); 2026-06-12
-Source of truth: `apps/cli/src/bin.ts`, `apps/cli/src/actions.ts`, `apps/web/src/bin.ts`
+Last verified: 2026-12-22
+Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/app-actions/src/actions/update.ts`, `apps/web/src/bin.ts`
 
 This is the **single walkthrough** of the whole instance lifecycle, from an empty
 server to day-to-day operation, updates, backups, and recovery. Each phase is a
@@ -96,7 +96,8 @@ health, security advisories, maintenance/safe-mode state).
 
 ## Phase 4 — Update
 
-Always dry-run first; applying is backup-first and rolls back on failure.
+Always dry-run first; applying is backup-first, keeps the site closed from the
+backup to the health check, and rolls back on failure.
 
 ```bash
 tpfwb-manager instance update website1 --dry-run     # plan + preflight, no changes
@@ -152,10 +153,12 @@ cross-instance operations. The CMS System page shows the manager-loop health
 
 Take a manual backup before every risky operation, and enable the nightly
 schedule so every instance always has a recent automatic backup (GFS retention
-keeps the set bounded; copy backups off-box).
+keeps the set bounded; copy backups off-box). A manual backup is consistent: the
+site is in maintenance mode and worker + scheduler pause while it runs (add
+`--online` for no downtime; the nightly backup is online).
 
 ```bash
-tpfwb-manager instance backup website1                       # checksummed backup
+tpfwb-manager instance backup website1                       # checksummed, consistent backup
 tpfwb-manager instance backup-schedule website1 --enable     # nightly + retention
 tpfwb-manager instance restore website1 <backupId>           # validate + show plan
 tpfwb-manager instance restore website1 <backupId> --apply   # restore in place

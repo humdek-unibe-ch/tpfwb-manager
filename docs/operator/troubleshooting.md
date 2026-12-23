@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-12-18
-Source of truth: `apps/cli/src/actions.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
+Last verified: 2026-12-22
+Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/app-actions/src/actions/update.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
 
 Symptom-first triage. Start with the two diagnostics that cover most cases, then
 jump to the matching section. For a plugin-broke-the-CMS situation go straight to
@@ -142,6 +142,8 @@ Backups, images, logs, and volumes accumulate. `tpfwb-manager doctor` flags low 
   `--accept-migration-risk` *after* a verified backup.
 - **Failed during apply:** it **rolls back automatically** and keeps the previous
   version running. Re-run the dry-run to see why, fix the cause, retry.
+- **The manager died during an update:** see
+  [the manager died during an update](#the-manager-died-during-an-update-and-the-site-is-still-closed).
 - **MySQL major-version upgrade required:** approve the one-way upgrade with
   `--approve-mysql-major` only after a verified backup. Detail:
   [update](update.md).
@@ -154,11 +156,15 @@ Backups, images, logs, and volumes accumulate. `tpfwb-manager doctor` flags low 
 ## The site returns 503 (maintenance) and won't clear
 
 Maintenance mode makes normal `/cms-api` traffic return a clean 503 (the manager
-sets it around updates; the readiness probe, auth, the manager loop, and
-`admin.system.*` stay reachable).
+sets it around updates and around manual, pre-update and pre-restore backups; the
+readiness probe, auth, the manager loop, and `admin.system.*` stay reachable).
 
-- If an update is mid-flight, let it finish (or it rolls back and clears
-  maintenance).
+- If an update or a backup is mid-flight, let it finish (an update rolls back and
+  clears maintenance; a backup switches it off when it ends, also when it fails).
+- If an update stopped **after** the new version was put in place, the site
+  stays closed on purpose. Do not switch maintenance off by hand: restore the
+  named backup (see
+  [the manager died during an update](#the-manager-died-during-an-update-and-the-site-is-still-closed)).
 - If it's stuck on, clear it from the CMS admin **`/admin/system`** screen, or in
   the backend container:
 
@@ -171,6 +177,67 @@ docker compose -f <root>/instances/website1/compose.yaml \
   in the backend container; there is no env switch.
   `docker compose exec backend php bin/console tpfwb:maintenance --format=json`
   shows the state; `tpfwb:maintenance --disable` ends it.
+
+## A backup says the instance could not be fully resumed
+
+A maintenance backup quiets the instance while it runs (maintenance mode plus a
+pause of worker and scheduler; when the backend does not answer, backend, worker
+and scheduler are stopped instead) and undoes that at the end, also when the
+backup fails. If an undo step fails, the command fails and lists each problem
+with the command that fixes it. When the message starts with `Backup <id> was
+written and is complete`, the backup itself is fine and can be restored; the
+instance is what needs attention. If it starts with another error (for example a
+full disk), the backup was not written: fix that and run it again.
+
+## The manager died during a backup and the site is still down
+
+Before a maintenance backup pauses anything it writes
+`<root>/instances/<id>/quiesce.json` describing what it is about to do. A clean
+finish removes that file. If the manager process dies in between, the next
+`tpfwb-manager instance backup <id>` (or `tpfwb-manager instance repair <id>`) reads
+the journal and undoes it — but only after it holds exclusive ownership of the
+instance (the same per-instance lock the web UI uses). It turns maintenance off
+and starts worker/scheduler, or starts backend/worker/scheduler when the stop
+path was used. The manual commands in the table below stay valid if you prefer
+to fix it by hand. If backup or repair refuses because another live operation
+holds the instance, wait for that operation to finish; `--force` cannot resume
+writers belonging to a live owner. A leftover lock from a crashed manager whose
+process is gone is stolen automatically.
+
+| Message | What it means | Fix |
+| --- | --- | --- |
+| `Maintenance mode could not be switched off` | The site still shows the maintenance page. | `docker compose -f <root>/instances/<id>/compose.yaml exec backend php bin/console tpfwb:maintenance --disable`, or switch it off in the CMS at `/admin/system`. |
+| `Worker & scheduler could not be started again` | Background jobs and scheduled tasks are paused. | `docker compose -f <root>/instances/<id>/compose.yaml start worker scheduler` |
+| `Backend, worker & scheduler could not be started again` | The instance is down. | `docker compose -f <root>/instances/<id>/compose.yaml start backend worker scheduler`, then `tpfwb-manager instance health <id>`. |
+| `The instance did not report healthy within 60 s` | The services were started but do not answer yet. | `tpfwb-manager instance health <id>`; check again in a minute. |
+
+`Cannot take a maintenance backup … the instance is disabled` means its
+containers are stopped: enable it first (`tpfwb-manager instance enable <id>`).
+`… its status is unknown` means the server inventory is unreadable or does not
+list the instance: run `tpfwb-manager instance repair <id>`, or take an online
+backup (`tpfwb-manager instance backup <id> --online`) if you are sure it is running.
+
+## The manager died during an update and the site is still closed
+
+A core update writes the same `quiesce.json` while the site is closed. The file
+records the phase:
+
+- **`paused`** — nothing of the new version is in place yet. The next
+  `tpfwb-manager instance backup <id>` or `tpfwb-manager instance repair <id>`
+  opens the site again and prints
+  `Undid an update to <version> that stopped before anything was changed.`
+- **`replacing`** — the new version is in place and the database may be half
+  changed. Backup, repair and a new update refuse and name the backup to
+  restore. Nothing is started. Restore that backup:
+
+```bash
+tpfwb-manager instance restore <id> <backupId> --apply
+```
+
+The restore switches maintenance off after the stack is up again and removes
+the journal. The web UI restore of that instance skips the usual pre-restore
+backup, because the update already made the named backup and the site was
+closed since.
 
 ## CMS admin shows safe mode / plugins missing
 
