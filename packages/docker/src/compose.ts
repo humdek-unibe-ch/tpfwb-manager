@@ -268,14 +268,6 @@ export function buildInstanceCompose(spec: InstanceComposeSpec): ComposeDocument
 
   const mysql = baseService(spec.images.mysql, ['instance'], spec.resources, SECRET_AWARE_ENV);
   mysql.volumes = [`${DATABASE_VOLUME}:/var/lib/mysql`];
-  // The canonical baseline migration creates stored functions/procedures. With
-  // MySQL 8.x binary logging enabled (the default), the non-root application
-  // user cannot create routines unless the server trusts function creators, so
-  // the install-time `doctrine:migrations:migrate` would otherwise abort with
-  // error 1419 ("You do not have the SUPER privilege and binary logging is
-  // enabled"). Passing the flag here (the entrypoint prepends `mysqld`) keeps
-  // the app DB user non-privileged while letting the baseline install.
-  mysql.command = ['--log-bin-trust-function-creators=1'];
   mysql.healthcheck = {
     test: ['CMD', 'mysqladmin', 'ping', '-h', 'localhost'],
     interval: '10s',

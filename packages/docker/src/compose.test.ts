@@ -72,13 +72,8 @@ describe('buildInstanceCompose (production)', () => {
     expect(volumes.mysql_data!.name).toBe('tpfwb_website1_mysql_data');
   });
 
-  it('trusts function creators so the baseline migration can install routines as the app user', () => {
-    // Regression: without this flag MySQL 8.x (binary logging on by default)
-    // rejects the baseline's CREATE FUNCTION/PROCEDURE statements for the
-    // non-root app user with error 1419, breaking the install migration.
-    expect((svc(doc, 'mysql').command as string[]).join(' ')).toContain(
-      '--log-bin-trust-function-creators=1',
-    );
+  it('starts MySQL without extra options: no migration creates a stored routine (F771)', () => {
+    expect(svc(doc, 'mysql').command).toBeUndefined();
   });
 
   it('configures log rotation for every long-running service', () => {

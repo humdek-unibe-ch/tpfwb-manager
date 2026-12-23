@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-12-22
+Last verified: 2026-12-23
 Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/app-actions/src/actions/update.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
 
 Symptom-first triage. Start with the two diagnostics that cover most cases, then
@@ -35,7 +35,6 @@ docker compose -f <root>/instances/website1/compose.yaml logs --tail=200 backend
 | `mkdir /data/caddy/pki: permission denied` (backend/frontend) | Old image booted as non-root without writable `/data` `/config` | Update to a current image (`tpfwb-manager instance update`); the backend image pre-creates these as `www-data`. |
 | `Unable to read the "/app/.env" environment file` (backend/worker/scheduler, install stops at `wait_db`) | Core images up to 0.1.2 bake no `/app/.env`, which Symfony requires on every boot | Fixed in manager >= 1.0.10: the instance compose bind-mounts the instance `.env` at `/app/.env`. Update the manager image and reinstall/re-run the install — it resumes where it stopped. |
 | `SQLSTATE[HY000] [1045] Access denied for user 'tpfwb'@...` (install stops at `wait_db`) | The instance's `mysql_data` volume was initialised by an **earlier** install attempt with different generated secrets (MySQL only applies `MYSQL_USER`/`MYSQL_PASSWORD` the first time an empty volume initialises). Typical with a manager < 1.0.10 that regenerated secrets on retry, or after deleting the instance folder while keeping its volumes. | Retrying can never succeed; the manager (>= 1.0.11) detects this and stops after a few attempts with this remediation: remove the instance **including volumes** and reinstall — `tpfwb-manager instance remove <id> --mode full_delete --delete-volumes --confirm "delete <id>"` — or restore the original `secrets/secrets.env` if you still have it. Manager >= 1.0.10 reuses on-disk secrets on retry, so fresh installs no longer get into this state. |
-| `1419 ... SUPER privilege and binary logging is enabled` during migrate | MySQL won't let the app user create stored routines | Current installs start MySQL with `--log-bin-trust-function-creators=1`; update the instance so its compose includes it, then re-run provisioning/migrate. |
 | `table already exists` / `1050` on first boot | The worker created `messenger_messages` before migrations (fresh-provision race) | Harmless on current builds (idempotent create); re-run `instance install --provision` or the migrate step. |
 | `mysql` unhealthy / connection refused | DB still starting, or volume problem | Wait for the healthcheck; check `logs mysql`; ensure the `mysql_data` volume exists. |
 | backend up but `health` degraded | A dependency (Redis/Mercure/mailer) is down or not configured | See [Health reports a degraded component](#health-reports-a-degraded-component). |
