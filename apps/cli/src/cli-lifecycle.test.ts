@@ -10,14 +10,18 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { BackupSchedulePolicy, TrustedKeysFile } from '@tpfwb/manager-schemas';
+import { Command } from 'commander';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BackupManifest, BackupSchedulePolicy, TrustedKeysFile } from '@tpfwb/manager-schemas';
+import { filesForBackupArea } from '@tpfwb/manager-backup';
 import { RecordingComposeRunner, type ComposeResult } from '@tpfwb/manager-docker';
 import { LockStore, ManifestStore, generateInstanceSecrets, instancePaths, serverInventoryPath, writeInstanceSecrets } from '@tpfwb/manager-instances';
 import { instanceBackup, instanceBackupPrune, instanceBackupScheduleGet, instanceBackupScheduleSet, instanceClone, instanceGetEnv, instanceGetMailer, instanceInstall, instanceList, instanceLogs, instanceEnable, instanceRemove, instanceRestore, instanceSetAddress, instanceSetEnv, instanceSetMailer, instanceSetName, instanceSupportBundle, serverInit, serverPurge, serverRunScheduledBackups } from '@tpfwb/manager-app-actions';
 import type { ActionDeps } from '@tpfwb/manager-app-actions';
 import { buildActionDeps, parseEnv, readExample } from './cli-test-support.js';
+import { registerInstance } from './commands/instance.js';
 import { formatSteps } from './output.js';
+import { operationsDir } from './server-busy.js';
 
 let root: string;
 let trustedKeys: TrustedKeysFile;
@@ -35,8 +39,12 @@ afterEach(async () => {
 const makeDeps = (): Promise<ActionDeps> => buildActionDeps({ root, trustedKeys, runner });
 
 describe('instance lifecycle (offline)', () => {
-  /** A deps variant whose runner answers mysqldump and that can archive/remove/restore volumes. */
-  async function lifecycleDeps(): Promise<{
+  /**
+   * A deps variant whose runner answers mysqldump and that can archive/remove/restore volumes.
+   * `answer` may reply to (or throw for) any compose call first; returning `undefined`
+   * falls through to the defaults (a dump for mysqldump, empty output otherwise).
+   */
+  async function lifecycleDeps(answer?: (args: string[]) => ComposeResult | undefined): Promise<{
     d: ActionDeps;
     runner: RecordingComposeRunner;
     removedVolumes: string[];
@@ -50,7 +58,8 @@ describe('instance lifecycle (offline)', () => {
     const copied: { from: string; to: string }[] = [];
     const imported: string[] = [];
     const respond = (args: string[]): ComposeResult =>
-      args.join(' ').includes('mysqldump') ? { stdout: '-- dump\n', stderr: '' } : { stdout: '', stderr: '' };
+      answer?.(args) ??
+      (args.join(' ').includes('mysqldump') ? { stdout: '-- dump\n', stderr: '' } : { stdout: '', stderr: '' });
     const lifecycleRunner = new RecordingComposeRunner(respond);
     const d: ActionDeps = {
       ...base,
@@ -98,55 +107,545 @@ describe('instance lifecycle (offline)', () => {
     expect(res.manifest.files.length).toBeGreaterThan(0);
     for (const f of res.manifest.files) expect(f.sha256).toMatch(/^sha256:[0-9a-f]{64}$/);
 
+    // An area name is a promise: every file each included area is made of is
+    // part of the backup (and so checksummed) — this is what restore checks.
+    const listed = res.manifest.files.map((f) => f.path);
+    for (const area of res.manifest.includedAreas) {
+      for (const file of filesForBackupArea(area)) expect(listed).toContain(file);
+    }
+    expect(listed).toEqual(expect.arrayContaining(['form_files.tgz', 'assets.tgz']));
+
     // The dump was produced in the db container and persisted.
     const dump = await readFile(path.join(res.backupDir, 'database.sql'), 'utf8');
     expect(dump).toContain('-- dump');
   });
 
-  it('a maintenance backup stops the writers before the dump and starts them after the archives', async () => {
+  it('an online backup never stops the instance or touches maintenance mode', async () => {
     const { d, runner } = await lifecycleDeps();
     await installWebsite1(d);
     const from = runner.calls.length;
 
-    const res = await instanceBackup(d, 'website1');
+    const res = await instanceBackup(d, 'website1', { mode: 'online' });
 
     const calls = runner.calls.slice(from).map((c) => c.args.join(' '));
-    const stop = calls.indexOf('stop backend worker scheduler');
-    const dump = calls.findIndex((c) => c.includes('mysqldump'));
-    const start = calls.indexOf('start backend worker scheduler');
-    expect(stop).toBeGreaterThanOrEqual(0);
-    expect(dump).toBeGreaterThan(stop);
-    expect(start).toBeGreaterThan(dump);
-    expect(res.manifest.mode).toBe('maintenance');
+    expect(calls.some((c) => c.startsWith('stop') || c.startsWith('start'))).toBe(false);
+    expect(calls.some((c) => c.includes('tpfwb:maintenance'))).toBe(false);
+    expect(res.manifest.mode).toBe('online');
   });
 
-  it('an online backup never stops the instance', async () => {
-    const { d, runner } = await lifecycleDeps();
-    await installWebsite1(d);
-    const from = runner.calls.length;
+  describe('maintenance backups quiet the writers (hybrid: maintenance mode, else stop)', () => {
+    const BASE = 'exec -T backend php bin/console tpfwb:maintenance';
+    const STATUS = `${BASE} --format=json`;
+    const ENABLE = `${BASE} --enable --message=Backup in progress --actor=tpfwb-manager`;
+    const DISABLE = `${BASE} --disable --actor=tpfwb-manager`;
+    const isDump = (c: string): boolean => c.includes('mysqldump');
+    const callsSince = (r: RecordingComposeRunner, from: number): string[] =>
+      r.calls.slice(from).map((c) => c.args.join(' '));
+    /** A healthy backend: answers the JSON probe (`--format=json`). */
+    const backendAnswers =
+      (state: 'disabled' | 'ENABLED') =>
+      (args: string[]): ComposeResult | undefined =>
+        args.join(' ') === STATUS
+          ? {
+              stdout:
+                JSON.stringify({
+                  enabled: state === 'ENABLED',
+                  forced_by_env: false,
+                  message: '',
+                  since: '',
+                  updated_by: '',
+                }) + '\n',
+              stderr: '',
+            }
+          : undefined;
 
-    await instanceBackup(d, 'website1', { mode: 'online' });
+    it('switches the site to maintenance mode and pauses ONLY worker + scheduler; the backend never restarts', async () => {
+      const { d, runner } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      const from = runner.calls.length;
 
-    const calls = runner.calls.slice(from).map((c) => c.args[0]);
-    expect(calls).not.toContain('stop');
-    expect(calls).not.toContain('start');
+      const res = await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      const at = (c: string): number => calls.indexOf(c);
+      // probe -> maintenance on -> pause background services -> dump -> maintenance off -> resume them
+      expect(at(STATUS)).toBeGreaterThanOrEqual(0);
+      expect(at(ENABLE)).toBeGreaterThan(at(STATUS));
+      expect(at('stop worker scheduler')).toBeGreaterThan(at(ENABLE));
+      const dump = calls.findIndex(isDump);
+      expect(dump).toBeGreaterThan(at('stop worker scheduler'));
+      expect(at(DISABLE)).toBeGreaterThan(dump);
+      expect(at('start worker scheduler')).toBeGreaterThan(at(DISABLE));
+      expect(calls.some((c) => /^(stop|start) .*backend/.test(c))).toBe(false);
+      expect(res.manifest.mode).toBe('maintenance');
+    });
+
+    it('leaves maintenance mode on when an operator had already turned it on', async () => {
+      const { d, runner } = await lifecycleDeps(backendAnswers('ENABLED'));
+      await installWebsite1(d);
+      const from = runner.calls.length;
+
+      await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      expect(calls).not.toContain(ENABLE);
+      expect(calls).not.toContain(DISABLE);
+      expect(calls).toContain('stop worker scheduler');
+      expect(calls).toContain('start worker scheduler');
+    });
+
+    it('stops the backend too when it cannot be reached, so a broken instance can still be backed up', async () => {
+      const { d, runner } = await lifecycleDeps((args) => {
+        // What `docker compose exec` does against a crashed container.
+        if (args.join(' ') === STATUS) throw new Error('service "backend" is not running');
+        return undefined;
+      });
+      await installWebsite1(d);
+      const from = runner.calls.length;
+
+      const res = await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      const stop = calls.indexOf('stop backend worker scheduler');
+      const dump = calls.findIndex(isDump);
+      const start = calls.indexOf('start backend worker scheduler');
+      expect(stop).toBeGreaterThanOrEqual(0);
+      expect(dump).toBeGreaterThan(stop);
+      expect(start).toBeGreaterThan(dump);
+      expect(calls).not.toContain(ENABLE);
+      // The writers WERE quiet, so the manifest may say so.
+      expect(res.manifest.mode).toBe('maintenance');
+    });
+
+    it('does not guess from an answer it cannot read: it stops the backend instead', async () => {
+      const { d, runner } = await lifecycleDeps((args) =>
+        args.join(' ') === STATUS ? { stdout: 'Command "tpfwb:maintenance" is not defined.\n', stderr: '' } : undefined,
+      );
+      await installWebsite1(d);
+      const from = runner.calls.length;
+
+      await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      expect(calls).toContain('stop backend worker scheduler');
+      expect(calls).toContain('start backend worker scheduler');
+      expect(calls).not.toContain(ENABLE);
+    });
+
+    it('resumes everything when the backup itself fails, and reports the real error', async () => {
+      const { d, runner } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      const from = runner.calls.length;
+      const failing: ActionDeps = {
+        ...d,
+        archiveVolume: async () => {
+          throw new Error('disk full');
+        },
+      };
+
+      await expect(instanceBackup(failing, 'website1')).rejects.toThrow('disk full');
+
+      const calls = callsSince(runner, from);
+      expect(calls).toContain(DISABLE);
+      expect(calls).toContain('start worker scheduler');
+    });
+
+    it('reports a failed resume TOGETHER with the backup error (it used to hide the real error)', async () => {
+      let breakStart = false;
+      const { d } = await lifecycleDeps((args) => {
+        const joined = args.join(' ');
+        if (joined === STATUS) return backendAnswers('disabled')(args);
+        if (breakStart && joined === 'start worker scheduler') throw new Error('docker daemon not responding');
+        return undefined;
+      });
+      await installWebsite1(d);
+      breakStart = true;
+      const failing: ActionDeps = {
+        ...d,
+        archiveVolume: async () => {
+          throw new Error('disk full');
+        },
+      };
+
+      const err = await instanceBackup(failing, 'website1').then(
+        () => new Error('expected the backup to fail'),
+        (e: unknown) => e as Error,
+      );
+
+      expect(err.message).toContain('disk full');
+      expect(err.message).toContain('The instance could not be fully resumed afterwards');
+      expect(err.message).toContain('Worker & scheduler could not be started again');
+      expect(err.message).toContain('docker daemon not responding');
+      expect(err.message).toContain('docker compose -f ');
+      expect(err.message).toContain('start worker scheduler');
+    });
+
+    it('keeps a complete backup but fails loudly when the site cannot leave maintenance mode', async () => {
+      let breakDisable = false;
+      const { d } = await lifecycleDeps((args) => {
+        const joined = args.join(' ');
+        if (joined === STATUS) return backendAnswers('disabled')(args);
+        if (breakDisable && joined === DISABLE) throw new Error('backend crashed');
+        return undefined;
+      });
+      await installWebsite1(d);
+      breakDisable = true;
+
+      const err = await instanceBackup(d, 'website1').then(
+        () => new Error('expected the backup to report the stuck maintenance mode'),
+        (e: unknown) => e as Error,
+      );
+
+      expect(err.message).toMatch(/Backup backup-\d{8}-website1-001 was written and is complete, but the instance could not be fully resumed/);
+      expect(err.message).toContain('Maintenance mode could not be switched off');
+      expect(err.message).toContain('backend crashed');
+      expect(err.message).toContain('tpfwb:maintenance --disable');
+      // The backup itself is valid: manifest written, listed, restorable.
+      const backupsDir = instancePaths('website1', root).backupsDir;
+      const [dir] = await readdir(backupsDir);
+      const written = JSON.parse(await readFile(path.join(backupsDir, dir!, 'backup-manifest.json'), 'utf8')) as BackupManifest;
+      expect(written.mode).toBe('maintenance');
+      expect(written.includedAreas).toContain('uploads');
+    });
+
+    it('undoes a half-started pause: maintenance mode goes off again when the worker cannot be stopped', async () => {
+      let breakStop = false;
+      const { d, runner } = await lifecycleDeps((args) => {
+        const joined = args.join(' ');
+        if (joined === STATUS) return backendAnswers('disabled')(args);
+        if (breakStop && joined === 'stop worker scheduler') throw new Error('stop timed out');
+        return undefined;
+      });
+      await installWebsite1(d);
+      breakStop = true;
+      const from = runner.calls.length;
+
+      await expect(instanceBackup(d, 'website1')).rejects.toThrow('stop timed out');
+
+      const calls = callsSince(runner, from);
+      expect(calls.indexOf(DISABLE)).toBeGreaterThan(calls.indexOf(ENABLE));
+      expect(calls.some(isDump)).toBe(false);
+      // Nothing was dumped, so no half-written backup directory is left behind.
+      expect(await readdir(instancePaths('website1', root).backupsDir).catch(() => [])).toEqual([]);
+    });
+
+    it('waits for the backend after it had to be stopped, and fails loudly if it never answers', async () => {
+      const { d } = await lifecycleDeps();
+      await installWebsite1(d);
+      let probes = 0;
+      const neverUp: ActionDeps = {
+        ...d,
+        sleep: async () => {},
+        probeHealth: async () => {
+          probes++;
+          return [{ service: 'backend', ok: false, detail: 'HTTP 503' }];
+        },
+      };
+
+      const err = await instanceBackup(neverUp, 'website1').then(
+        () => new Error('expected the health wait to fail'),
+        (e: unknown) => e as Error,
+      );
+
+      expect(probes).toBe(12);
+      expect(err.message).toMatch(/was written and is complete, but the instance could not be fully resumed/);
+      expect(err.message).toContain('did not report healthy within 60 s');
+      expect(err.message).toContain('tpfwb-manager instance health website1');
+    });
+
+    it('returns as soon as the restarted backend is healthy', async () => {
+      const { d } = await lifecycleDeps();
+      await installWebsite1(d);
+      let probes = 0;
+      const warmingUp: ActionDeps = {
+        ...d,
+        sleep: async () => {},
+        probeHealth: async () => {
+          probes++;
+          return probes < 3
+            ? [{ service: 'backend', ok: false }]
+            : [
+                { service: 'backend', ok: true },
+                { service: 'frontend', ok: true },
+              ];
+        },
+      };
+
+      const res = await instanceBackup(warmingUp, 'website1');
+
+      expect(probes).toBe(3);
+      expect(res.manifest.mode).toBe('maintenance');
+    });
+
+    it('does not wait for health when the backend never stopped (maintenance-mode path)', async () => {
+      const { d } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      let probes = 0;
+      const counting: ActionDeps = {
+        ...d,
+        probeHealth: async () => {
+          probes++;
+          return [{ service: 'backend', ok: true }];
+        },
+      };
+
+      await instanceBackup(counting, 'website1');
+
+      expect(probes).toBe(0);
+    });
+
+    it('refuses a maintenance backup of an instance that is not running, and writes nothing', async () => {
+      const { d } = await lifecycleDeps();
+      await installWebsite1(d);
+      await instanceRemove(d, 'website1', { mode: 'disable' });
+
+      await expect(instanceBackup(d, 'website1')).rejects.toThrow(/instance is disabled.*Enable it first/s);
+      expect(await readdir(instancePaths('website1', root).backupsDir).catch(() => [])).toEqual([]);
+    });
+
+    it('refuses to call a backup "maintenance" when the instance status cannot be read (an online backup is the way out)', async () => {
+      const { d, runner } = await lifecycleDeps();
+      await installWebsite1(d);
+      await rm(serverInventoryPath(root), { force: true });
+      const from = runner.calls.length;
+
+      await expect(instanceBackup(d, 'website1')).rejects.toThrow(/status is unknown.*--online/s);
+      expect(runner.calls.length).toBe(from);
+      expect(await readdir(instancePaths('website1', root).backupsDir).catch(() => [])).toEqual([]);
+
+      const online = await instanceBackup(d, 'website1', { mode: 'online' });
+      expect(online.manifest.mode).toBe('online');
+    });
+
+    it('keeps a quiesce journal on disk while the dump runs (maintenance path) and removes it after a clean backup', async () => {
+      let sawJournalDuringDump = false;
+      const { d } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      const journalPath = instancePaths('website1', root).quiesceJournalPath;
+      const watching: ActionDeps = {
+        ...d,
+        runner: {
+          async run(instanceDir, args) {
+            if (args.join(' ').includes('mysqldump')) {
+              const parsed = JSON.parse(await readFile(journalPath, 'utf8')) as {
+                via: string;
+                enabledByUs: boolean;
+              };
+              expect(parsed.via).toBe('maintenance');
+              expect(parsed.enabledByUs).toBe(true);
+              sawJournalDuringDump = true;
+            }
+            return d.runner.run(instanceDir, args);
+          },
+        },
+      };
+
+      await instanceBackup(watching, 'website1');
+
+      expect(sawJournalDuringDump).toBe(true);
+      await expect(readFile(journalPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('keeps a quiesce journal on the stop path during the dump and removes it afterwards', async () => {
+      let sawJournalDuringDump = false;
+      const { d } = await lifecycleDeps((args) => {
+        if (args.join(' ') === STATUS) throw new Error('service "backend" is not running');
+        return undefined;
+      });
+      await installWebsite1(d);
+      const journalPath = instancePaths('website1', root).quiesceJournalPath;
+      const watching: ActionDeps = {
+        ...d,
+        runner: {
+          async run(instanceDir, args) {
+            if (args.join(' ').includes('mysqldump')) {
+              const parsed = JSON.parse(await readFile(journalPath, 'utf8')) as { via: string };
+              expect(parsed.via).toBe('stop');
+              sawJournalDuringDump = true;
+            }
+            return d.runner.run(instanceDir, args);
+          },
+        },
+      };
+
+      await instanceBackup(watching, 'website1');
+
+      expect(sawJournalDuringDump).toBe(true);
+      await expect(readFile(journalPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('leaves the quiesce journal when resume fails', async () => {
+      let breakDisable = false;
+      const { d } = await lifecycleDeps((args) => {
+        const joined = args.join(' ');
+        if (joined === STATUS) return backendAnswers('disabled')(args);
+        if (breakDisable && joined === DISABLE) throw new Error('backend crashed');
+        return undefined;
+      });
+      await installWebsite1(d);
+      breakDisable = true;
+
+      await expect(instanceBackup(d, 'website1')).rejects.toThrow(/could not be fully resumed/);
+
+      const raw = await readFile(instancePaths('website1', root).quiesceJournalPath, 'utf8');
+      const journal = JSON.parse(raw) as { via: string; enabledByUs: boolean };
+      expect(journal.via).toBe('maintenance');
+      expect(journal.enabledByUs).toBe(true);
+    });
+
+    it('undoes a leftover maintenance journal at the start of the next backup before a new quiesce', async () => {
+      const { d, runner } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      const journalPath = instancePaths('website1', root).quiesceJournalPath;
+      await writeFile(
+        journalPath,
+        JSON.stringify({
+          kind: 'backup',
+          via: 'maintenance',
+          enabledByUs: true,
+          startedAt: '2026-11-11T10:00:00.000Z',
+        }) + '\n',
+      );
+      const from = runner.calls.length;
+
+      await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      const firstDisable = calls.indexOf(DISABLE);
+      const firstEnable = calls.indexOf(ENABLE);
+      expect(firstDisable).toBeGreaterThanOrEqual(0);
+      expect(firstEnable).toBeGreaterThan(firstDisable);
+      expect(calls.indexOf('start worker scheduler')).toBeGreaterThanOrEqual(0);
+      await expect(readFile(journalPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    });
+
+    it('undoes a leftover stop journal by starting backend, worker and scheduler', async () => {
+      const { d, runner } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      await writeFile(
+        instancePaths('website1', root).quiesceJournalPath,
+        JSON.stringify({
+          kind: 'backup',
+          via: 'stop',
+          enabledByUs: false,
+          startedAt: '2026-11-11T10:00:00.000Z',
+        }) + '\n',
+      );
+      const from = runner.calls.length;
+
+      await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      expect(calls.indexOf('start backend worker scheduler')).toBeGreaterThanOrEqual(0);
+      expect(calls.indexOf('start backend worker scheduler')).toBeLessThan(calls.indexOf(ENABLE));
+    });
+
+    it('treats non-JSON and unknown-option probe failures as unreachable (stop path)', async () => {
+      const { d, runner } = await lifecycleDeps((args) =>
+        args.join(' ') === STATUS
+          ? { stdout: '', stderr: 'The "--format" option does not exist.\n' }
+          : undefined,
+      );
+      await installWebsite1(d);
+      const from = runner.calls.length;
+
+      await instanceBackup(d, 'website1');
+
+      const calls = callsSince(runner, from);
+      expect(calls).toContain('stop backend worker scheduler');
+      expect(calls).not.toContain(ENABLE);
+    });
   });
 
-  it('a failing maintenance backup still starts the writers again', async () => {
-    const { d, runner } = await lifecycleDeps();
+  it('refuses to write an incomplete backup when the host cannot archive volumes', async () => {
+    const { d } = await lifecycleDeps();
     await installWebsite1(d);
-    const from = runner.calls.length;
-    const failing: ActionDeps = {
-      ...d,
-      archiveVolume: async () => {
-        throw new Error('disk full');
-      },
-    };
+    const noArchive: ActionDeps = { ...d, archiveVolume: undefined };
 
-    await expect(instanceBackup(failing, 'website1')).rejects.toThrow('disk full');
+    await expect(instanceBackup(noArchive, 'website1')).rejects.toThrow(/cannot archive Docker volumes/);
+    expect(await readdir(instancePaths('website1', root).backupsDir).catch(() => [])).toEqual([]);
+  });
 
-    const calls = runner.calls.slice(from).map((c) => c.args.join(' '));
-    expect(calls).toContain('start backend worker scheduler');
+  describe('tpfwb-manager instance backup (the command itself)', () => {
+    /** Runs the real command definition in-process with the test's own deps. */
+    async function runBackupCommand(
+      deps: (root: string) => Promise<ActionDeps>,
+      ...args: string[]
+    ): Promise<{ stdout: string; stderr: string; exitCode: typeof process.exitCode }> {
+      const logs: string[] = [];
+      const errors: string[] = [];
+      const log = vi.spyOn(console, 'log').mockImplementation((...a: unknown[]) => void logs.push(a.join(' ')));
+      const error = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => void errors.push(a.join(' ')));
+      const previousExitCode = process.exitCode;
+      process.exitCode = undefined;
+      try {
+        const program = new Command();
+        program.option('--root <dir>', 'TPF Workbench root directory', root);
+        registerInstance(program, {
+          deps,
+          fail: (err) => {
+            throw err;
+          },
+        });
+        await program.parseAsync(['node', 'tpfwb-manager', 'instance', 'backup', 'website1', ...args]);
+        return { stdout: logs.join('\n'), stderr: errors.join('\n'), exitCode: process.exitCode };
+      } finally {
+        process.exitCode = previousExitCode;
+        log.mockRestore();
+        error.mockRestore();
+      }
+    }
+
+    /** What the web GUI leaves in its operation journal while it works on an instance. */
+    async function journalRunningOperation(kind: string, instanceId: string, file = 'op-1.json'): Promise<void> {
+      await mkdir(operationsDir(root), { recursive: true });
+      await writeFile(
+        path.join(operationsDir(root), file),
+        JSON.stringify({ id: file, kind, instanceId, phase: 'migrate', status: 'running', startedAt: '2026-06-05T09:00:00.000Z' }),
+        'utf8',
+      );
+    }
+
+    it('refuses while an operation is running on the same instance — before any work (exit code 1)', async () => {
+      await journalRunningOperation('instance_update', 'website1');
+      const deps = vi.fn(() => Promise.reject(new Error('the guard must stop the command before the deps are built')));
+
+      const res = await runBackupCommand(deps);
+
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain('Refusing to back up "website1": operations are running on this instance.');
+      expect(res.stderr).toContain('instance_update');
+      expect(res.stderr).toContain('--force');
+      expect(deps).not.toHaveBeenCalled();
+    });
+
+    it('is not blocked by an operation on ANOTHER instance, and --force overrides a stale entry', async () => {
+      const { d } = await lifecycleDeps();
+      await installWebsite1(d);
+      await journalRunningOperation('instance_update', 'website2');
+
+      const other = await runBackupCommand(async () => d);
+      expect(other.exitCode).toBeUndefined();
+      expect(other.stdout).toMatch(/Backup backup-\d{8}-website1-\d{3} -> /);
+      expect(other.stdout).toContain('Mode: maintenance');
+
+      await journalRunningOperation('instance_backup', 'website1', 'op-2.json');
+      const forced = await runBackupCommand(async () => d, '--force');
+      expect(forced.exitCode).toBeUndefined();
+      expect(forced.stdout).toMatch(/Backup backup-\d{8}-website1-\d{3} -> /);
+    });
+
+    it('--online takes a backup without maintenance mode and prints the mode it used', async () => {
+      const { d, runner } = await lifecycleDeps();
+      await installWebsite1(d);
+      const from = runner.calls.length;
+
+      const res = await runBackupCommand(async () => d, '--online');
+
+      expect(res.stdout).toContain('Mode: online');
+      const calls = runner.calls.slice(from).map((c) => c.args.join(' '));
+      expect(calls.some((c) => c.startsWith('stop') || c.includes('tpfwb:maintenance'))).toBe(false);
+    });
   });
 
   it('two same-day backups get distinct ids and never overwrite each other (regression)', async () => {
@@ -1208,6 +1707,26 @@ describe('instance lifecycle (offline)', () => {
       // Nothing ran and no overrides were persisted.
       expect(base.runner.calls.filter((c) => c.cwd === paths.dir).length).toBe(callsBefore);
       expect((await new ManifestStore('website1', root).read()).envOverrides).toBeUndefined();
+    });
+
+    it('refuses a concurrency the scheduler cannot run', async () => {
+      const base = await lifecycleDeps();
+      await installWebsite1(base.d);
+      const paths = instancePaths('website1', root);
+      const before = await readFile(paths.envPath, 'utf8');
+
+      for (const value of ['0', '33', 'four']) {
+        await expect(
+          instanceSetEnv(base.d, 'website1', { overrides: { SCHEDULED_JOBS_CONCURRENCY: value }, restart: false }),
+        ).rejects.toThrow('SCHEDULED_JOBS_CONCURRENCY must be a whole number from 1 to 32.');
+        expect(await readFile(paths.envPath, 'utf8')).toBe(before);
+      }
+
+      await instanceSetEnv(base.d, 'website1', {
+        overrides: { SCHEDULED_JOBS_CONCURRENCY: '8' },
+        restart: false,
+      });
+      expect(parseEnv(await readFile(paths.envPath, 'utf8')).SCHEDULED_JOBS_CONCURRENCY).toBe('8');
     });
   });
 });

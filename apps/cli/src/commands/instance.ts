@@ -46,6 +46,7 @@ import {
   type BackupScheduleStatus,
 } from '@tpfwb/manager-app-actions';
 import { formatHealth, formatPreflight, formatSteps, formatTable } from '../output.js';
+import { describeRunningOperation, findRunningOperations } from '../server-busy.js';
 import type { CliContext } from './context.js';
 
 export function registerInstance(program: Command, ctx: CliContext): void {
@@ -338,14 +339,49 @@ export function registerInstance(program: Command, ctx: CliContext): void {
 
   instance
     .command('backup <id>')
-    .description('Create a checksummed backup of the instance')
+    .description(
+      'Create a checksummed backup of the instance. By default the site is put in maintenance mode and worker + ' +
+        'scheduler pause for the length of the backup, so the files and the database match.',
+    )
     .option('--seq <n>', 'backup sequence number for the day', (v) => parseInt(v, 10))
+    .option(
+      '--online',
+      'no downtime: skip maintenance mode (an upload during the backup can leave files and database slightly apart)',
+      false,
+    )
+    .option(
+      '--force',
+      'skip the running-operations status scan when those entries look stale; never bypasses a live instance lock',
+      false,
+    )
     .action(async (id: string, opts) => {
       try {
-        const d = await deps(program.opts().root as string);
-        const res = await instanceBackup(d, id, { seq: opts.seq });
+        const root = program.opts().root as string;
+        // A backup must not overlap an update, restore or plugin job on the same
+        // instance (it pauses the worker and archives volumes they are changing).
+        // The journal is the web GUI's; `--force` is the escape for stale entries.
+        if (!opts.force) {
+          const busy = (await findRunningOperations(root)).filter((op) => op.instanceId === id);
+          if (busy.length > 0) {
+            console.error(`Refusing to back up "${id}": operations are running on this instance.`);
+            console.error('A backup would overlap them (it pauses the worker and archives volumes they change).');
+            for (const op of busy) console.error(`  - ${describeRunningOperation(op)}`);
+            console.error('\nWait for them to finish and retry. If these entries are stale (a crashed');
+            console.error('manager left them behind), re-run with --force.');
+            process.exitCode = 1;
+            return;
+          }
+        }
+        const d = await deps(root);
+        const res = await instanceBackup(d, id, {
+          seq: opts.seq,
+          mode: opts.online ? 'online' : 'maintenance',
+          force: Boolean(opts.force),
+        });
         console.log(`Backup ${res.backupId} -> ${res.backupDir}`);
-        console.log(`Areas: ${res.manifest.includedAreas.join(', ')}  Files: ${res.manifest.files.length}`);
+        console.log(
+          `Mode: ${res.manifest.mode}  Areas: ${res.manifest.includedAreas.join(', ')}  Files: ${res.manifest.files.length}`,
+        );
       } catch (err) {
         fail(err);
       }
@@ -708,10 +744,19 @@ export function registerInstance(program: Command, ctx: CliContext): void {
 
   instance
     .command('repair <id>')
-    .description('Reconstruct a missing/corrupted instance manifest (newest backup snapshot, else inventory + lock + compose) and re-register the instance')
-    .action(async (id: string) => {
+    .description(
+      'Reconstruct a missing/corrupted instance manifest (newest backup snapshot, else inventory + lock + compose), re-register the instance, and undo a leftover backup quiesce journal',
+    )
+    .option(
+      '--force',
+      'accepted for compatibility; never resumes writers while a live operation holds the instance lock',
+      false,
+    )
+    .action(async (id: string, opts) => {
       try {
-        const res = await instanceRepair(await deps(program.opts().root as string), id);
+        const res = await instanceRepair(await deps(program.opts().root as string), id, {
+          force: Boolean(opts.force),
+        });
         console.log(res.repaired ? `Repaired ${id} (source: ${res.source}).` : `Nothing to repair for ${id}.`);
         for (const note of res.notes) console.log(`  ${note}`);
       } catch (err) {
