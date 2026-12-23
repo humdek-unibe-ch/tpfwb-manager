@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Packages raised to their newest versions that resolve, with TypeScript `6.0.3` (F799)
 - A new instance no longer gets an empty plugins folder (F73)
 - MySQL starts without --log-bin-trust-function-creators: no migration creates a stored routine (F771)
 - Backups of an active instance use maintenance mode and pause worker and scheduler, or stop backend, worker and scheduler when the backend does not answer; `--online` and the web **Online** option take an online backup; scheduled backups stay online

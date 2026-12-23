@@ -13,11 +13,10 @@ interface Captured {
 function fakeFetch(captured: Captured[], response: { status: number; body?: unknown }) {
   return vi.fn(async (url: string, init?: RequestInit) => {
     captured.push({ url, ...(init ? { init } : {}) });
-    return {
-      ok: response.status >= 200 && response.status < 300,
+    return new Response(JSON.stringify(response.body ?? {}), {
       status: response.status,
-      json: async () => response.body ?? {},
-    } as Response;
+      headers: { 'Content-Type': 'application/json' },
+    });
   });
 }
 
@@ -66,7 +65,6 @@ describe('HttpBackendOperationsClient', () => {
 
   it('refuses an operation without a known kind, naming kind, instead of reading it as core', async () => {
     const { kind: _kind, ...withoutKind } = pendingDto;
-    void _kind;
     const missing = client([], { status: 200, body: { status: 200, data: withoutKind } });
     await expect(missing.fetchPending('inst-a')).rejects.toThrow(/"kind"/);
 

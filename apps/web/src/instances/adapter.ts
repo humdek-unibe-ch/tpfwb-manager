@@ -152,7 +152,7 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       const entries = await instanceList(deps).catch(() => [] as Awaited<ReturnType<typeof instanceList>>);
       const entry = entries.find((e) => e.instanceId === instanceId);
       const paths = instancePaths(instanceId, deps.root);
-      let onDisk = false;
+      let onDisk: boolean;
       try {
         onDisk = (await stat(paths.dir)).isDirectory();
       } catch {
@@ -161,7 +161,7 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       if (!entry && !onDisk) return null;
 
       const summary = await summarize(entry ?? { instanceId, domain: '', status: 'broken' });
-      let manifest: InstanceManifest | null = null;
+      let manifest: InstanceManifest | null;
       try {
         manifest = await new ManifestStore(instanceId, deps.root).read();
       } catch {
@@ -172,7 +172,7 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
 
     async backups(instanceId) {
       const paths = instancePaths(instanceId, deps.root);
-      let names: string[] = [];
+      let names: string[];
       try {
         names = (await readdir(paths.backupsDir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
       } catch {

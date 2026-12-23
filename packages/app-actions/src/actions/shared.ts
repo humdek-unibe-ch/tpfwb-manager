@@ -327,6 +327,7 @@ export async function readManifestFriendly(deps: ActionDeps, instanceId: string)
           ? `Known instances: ${known.join(', ')}.`
           : 'No instances are registered on this server.') +
         ` If the instance's files exist but its manifest is missing or damaged, run: tpfwb-manager instance repair ${instanceId}`,
+      { cause: err },
     );
   }
 }

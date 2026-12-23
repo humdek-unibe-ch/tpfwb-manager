@@ -486,10 +486,11 @@ describe('CLI actions (offline)', () => {
     const d = await makeDeps();
     d.sleep = async () => {};
     d.dbWaitDelayMs = 0;
-    d.runner = new RecordingComposeRunner((args: string[]): ComposeResult => {
+    const migrateFailRunner = new RecordingComposeRunner((args: string[]): ComposeResult => {
       if (args.join(' ').includes('doctrine:migrations:migrate')) throw new Error('migration boom');
       return { stdout: '', stderr: '' };
     });
+    d.runner = migrateFailRunner;
     await serverInit(d, { serverId: 's1', mode: 'production', letsencryptEmail: 'ops@example.ch' });
 
     const res = await instanceInstall(d, {
@@ -505,7 +506,7 @@ describe('CLI actions (offline)', () => {
 
     expect(res.provision?.ok).toBe(false);
     expect(res.provision?.steps.find((s) => s.name === 'migrations')?.status).toBe('failed');
-    const joined = (d.runner as RecordingComposeRunner).calls.map((c) => c.args.join(' '));
+    const joined = migrateFailRunner.calls.map((c) => c.args.join(' '));
     expect(joined.some((a) => a.includes('app:create-admin-user'))).toBe(false);
   });
 

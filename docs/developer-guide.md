@@ -3,7 +3,7 @@
 Audience: Developers
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0`)
-Last verified: 2026-12-08
+Last verified: 2026-12-23
 Source of truth: `package.json`, `apps/`, `packages/`, `AGENTS.md`, `eslint.config.mjs`
 
 Read [`AGENTS.md`](../AGENTS.md) first — it is the binding contract for this
@@ -11,7 +11,7 @@ repository. This guide is the practical companion.
 
 ## Prerequisites
 
-- **Node.js >= 22** (manager tooling).
+- **Node.js >= 26** (manager tooling).
 - **Docker Engine + Docker Compose v2** — only needed to actually install/run
   instances. The test suite does **not** need Docker.
 

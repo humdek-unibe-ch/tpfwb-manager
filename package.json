@@ -36,26 +36,26 @@
     "check": "npm run typecheck && npm run lint -- --max-warnings=0 && npm run test && npm run validate:schemas && npm run headers:check"
   },
   "dependencies": {
-    "ajv": "^8.17.1",
+    "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "commander": "^12.1.0",
-    "semver": "^7.6.3",
+    "commander": "^15.1.0",
+    "semver": "^7.8.6",
     "tweetnacl": "^1.0.3",
-    "yaml": "^2.6.1"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@eslint/js": "^9.18.0",
+    "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.12",
-    "@types/semver": "^7.5.8",
-    "@vitejs/plugin-react": "^6.0.3",
-    "@vitest/coverage-v8": "^4.1.9",
-    "eslint": "^9.18.0",
+    "@types/semver": "^7.8.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
-    "jsdom": "^25.0.1",
-    "tsc-alias": "^1.8.10",
-    "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "typescript-eslint": "^8.18.0",
-    "vitest": "^4.1.11"
+    "jsdom": "^31.3.0",
+    "tsc-alias": "^1.9.12",
+    "tsx": "^4.23.16",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.77.0",
+    "vitest": "^5.1.2"
   }
 }

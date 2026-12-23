@@ -602,7 +602,7 @@ export async function instancePluginRecover(
 
   // Probe a REAL (plugins-on) kernel boot: any console command triggers bundle
   // registration, so a surviving dangling bundle still fatals here.
-  let recovered = false;
+  let recovered: boolean;
   try {
     await exec(['exec', '-T', 'backend', 'php', 'bin/console', 'about']);
     recovered = true;

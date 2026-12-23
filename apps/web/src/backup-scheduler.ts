@@ -83,7 +83,7 @@ export class BackupSchedulerLoop {
   }
 
   private async runInstance(instanceId: string): Promise<void> {
-    let due = false;
+    let due: boolean;
     try {
       due = await this.instances.hasDueScheduledBackup(instanceId);
       this.lastError.delete(instanceId);
