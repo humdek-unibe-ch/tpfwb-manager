@@ -19,8 +19,11 @@ import { fakeActions, login, start, testServer } from './server-test-support.js'
 describe('instance management APIs', () => {
   /** PUT /backup-schedule calls captured by the fake (asserted per test). */
   let setSchedules: { instanceId: string; policy: unknown }[] = [];
+  /** POST /backups requests as the route handed them to the actions (asserted per test). */
+  let backupRequests: unknown[] = [];
   beforeEach(() => {
     setSchedules = [];
+    backupRequests = [];
   });
 
   function fakeInstanceActions(): ManagerInstanceActions {
@@ -128,7 +131,8 @@ describe('instance management APIs', () => {
       async mobilePreviewUpdate() {
         return { executed: true };
       },
-      async backup() {
+      async backup(_id, req) {
+        backupRequests.push(req);
         return { backupId: 'backup-1' };
       },
       async restore() {
@@ -306,6 +310,45 @@ describe('instance management APIs', () => {
       const ops = await fetch(base + '/api/operations?instanceId=clinic-a', { headers: authed });
       const opsBody = (await ops.json()) as { operations: { id: string }[] };
       expect(opsBody.operations.some((o) => o.id === operationId)).toBe(true);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('passes only a known backup mode to the actions and rejects anything else', async () => {
+    const tmpRoot = await mkdtemp(path.join(tmpdir(), 'tpfwb-manager-mgmt-'));
+    try {
+      const { base, cookie, csrfToken } = await managementBase(tmpRoot);
+      const mutating = { cookie, 'Content-Type': 'application/json', 'x-tpfwb-manager-csrf': csrfToken };
+      const post = (body?: unknown): Promise<Response> =>
+        fetch(base + '/api/instances/clinic-a/backups', {
+          method: 'POST',
+          headers: mutating,
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        });
+
+      // One backup at a time per instance: wait for each operation to finish
+      // before starting the next (a second start while it runs answers 409).
+      const postAndWait = async (body?: unknown): Promise<void> => {
+        const accepted = await post(body);
+        expect(accepted.status).toBe(202);
+        const { operationId } = (await accepted.json()) as { operationId: string };
+        for (let i = 0; i < 50; i++) {
+          const op = await fetch(`${base}/api/operations/${operationId}`, { headers: { cookie } });
+          if (((await op.json()) as { status: string }).status !== 'running') return;
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      };
+
+      // No body: the actions get an empty request (they default to a maintenance backup).
+      await postAndWait();
+      await postAndWait({ mode: 'online' });
+      expect(backupRequests).toEqual([{}, { mode: 'online' }]);
+
+      const bad = await post({ mode: 'whenever' });
+      expect(bad.status).toBe(400);
+      expect(((await bad.json()) as { error: string }).error).toMatch(/maintenance.*online/);
+      expect(backupRequests).toHaveLength(2);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

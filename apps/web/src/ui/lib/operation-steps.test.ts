@@ -77,6 +77,20 @@ describe('buildOperationSteps', () => {
     expect(atVolumes.manifest).toBe('waiting');
   });
 
+  it('walks a maintenance backup through quiesce and resume without jumping back', () => {
+    // `quiesce` and `resume` are real journal phases now; before they had rows an
+    // unknown phase reset the marker to the first row mid-backup.
+    const atQuiesce = states('instance_backup', 'quiesce', 'running');
+    expect(atQuiesce.quiesce).toBe('running');
+    expect(atQuiesce.database).toBe('waiting');
+
+    const atResume = states('instance_backup', 'resume', 'running');
+    expect(atResume.quiesce).toBe('success');
+    expect(atResume.volumes).toBe('success');
+    expect(atResume.resume).toBe('running');
+    expect(atResume.manifest).toBe('waiting');
+  });
+
   it('matches a dynamic remove phase by prefix', () => {
     const map = states('instance_remove', 'remove (delete)', 'running');
     expect(map.remove).toBe('running');

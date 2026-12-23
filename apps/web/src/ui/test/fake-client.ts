@@ -528,7 +528,11 @@ export function makeFakeClient(opts: FakeClientOptions = {}): ApiClient {
     async executeMobilePreviewUpdate(instanceId) {
       return startFakeOperation('instance_mobile_preview_update', instanceId);
     },
-    async createBackup(instanceId) {
+    async createBackup(instanceId, req) {
+      // Same mode check the BFF route applies (routes/instances.ts).
+      if (req?.mode !== undefined && req.mode !== 'maintenance' && req.mode !== 'online') {
+        throw new ApiError(400, 'Backup mode must be "maintenance" or "online".');
+      }
       return startFakeOperation('instance_backup', instanceId);
     },
     async restoreBackup(instanceId) {

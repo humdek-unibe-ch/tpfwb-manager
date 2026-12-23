@@ -58,9 +58,17 @@ const STEP_MAPS: Record<OperationKind, StepDef[]> = {
     { id: 'health', label: 'Health check' },
   ],
   instance_backup: [
+    // A maintenance backup starts on `quiesce`; an online one starts on `database`
+    // and never reports `quiesce`/`resume`.
+    {
+      id: 'quiesce',
+      label: 'Pause the site & background jobs',
+      note: 'Maintenance page + worker/scheduler pause. Skipped for online backups.',
+    },
     { id: 'database', label: 'Dump database' },
     { id: 'metadata', label: 'Snapshot manifest, lock & config' },
     { id: 'volumes', label: 'Archive uploads & plugin artifacts' },
+    { id: 'resume', label: 'Resume the site & background jobs', note: 'Skipped for online backups.' },
     { id: 'manifest', label: 'Write manifest & checksums' },
   ],
   instance_scheduled_backup: [{ id: 'scheduled backup', label: 'Run scheduled backup' }],

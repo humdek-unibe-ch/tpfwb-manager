@@ -17,7 +17,7 @@
 import { useState } from 'react';
 import { Code, Group, Modal, Stack, Table, Text } from '@mantine/core';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { Alert, Button, Card, EmptyState, PaginationFooter, Spinner, StatusBadge, TextField, type BadgeTone } from '../../components';
+import { Alert, Button, Card, Checkbox, EmptyState, PaginationFooter, Spinner, StatusBadge, TextField, type BadgeTone } from '../../components';
 import { ApiError, type ApiClient } from '../../lib/api-client';
 import type { BackupOrigin, BackupSummary } from '../../lib/types';
 import { usePagination } from '../../lib/use-pagination';
@@ -60,6 +60,8 @@ export interface BackupManagerProps {
 export function BackupManager({ client, instanceId, busy, onStarted }: BackupManagerProps): JSX.Element {
   const [restoreTarget, setRestoreTarget] = useState<BackupSummary | null>(null);
   const [typed, setTyped] = useState('');
+  // Default (off): the site pauses briefly so files and database match.
+  const [online, setOnline] = useState(false);
   const sseConnected = useManagerSseConnected();
 
   const query = useQuery({
@@ -69,7 +71,7 @@ export function BackupManager({ client, instanceId, busy, onStarted }: BackupMan
   });
 
   const createBackup = useMutation({
-    mutationFn: () => client.createBackup(instanceId),
+    mutationFn: () => client.createBackup(instanceId, { mode: online ? 'online' : 'maintenance' }),
     onSuccess: (res) => onStarted(res.operationId),
   });
 
@@ -90,14 +92,25 @@ export function BackupManager({ client, instanceId, busy, onStarted }: BackupMan
     <>
       <Card
         title="Backups"
-        description="Each backup captures the database, uploads, plugin artifacts and secrets, tagged with the versions it was taken at. Files stay on the server — there is no browser download."
+        description="Each backup captures the database, uploads, plugin artifacts and secrets, tagged with the versions it was taken at. Files stay on the server — there is no browser download. While it runs the site shows the maintenance page and background jobs pause, so files and database match."
         aside={
-          <Button variant="secondary" loading={createBackup.isPending} disabled={busy} onClick={() => createBackup.mutate()}>
-            Create backup
-          </Button>
+          <Group gap="md" wrap="nowrap">
+            <Checkbox checked={online} onChange={setOnline}>
+              Online (no downtime)
+            </Checkbox>
+            <Button variant="secondary" loading={createBackup.isPending} disabled={busy} onClick={() => createBackup.mutate()}>
+              Create backup
+            </Button>
+          </Group>
         }
       >
         <Stack gap="sm">
+          {online ? (
+            <Alert tone="warning" title="Online backup">
+              Nothing is paused, so an upload or edit made while the backup runs can end up in the files but not in the
+              database (or the other way round). Use it when a short pause is not acceptable.
+            </Alert>
+          ) : null}
           {createBackup.isError ? (
             <Alert tone="error" title="Could not start the backup">
               {createBackup.error instanceof ApiError
