@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0+`)
-Last verified: 2026-12-12
-Source of truth: `apps/web/src/server.ts`, `apps/cli/src/bin.ts`, `packages/auth/src`, `packages/docker/src/guards.ts`
+Last verified: 2026-12-22
+Source of truth: `apps/web/src/server.ts`, `apps/cli/src/bin.ts`, `packages/auth/src`, `packages/docker/src/guards.ts`, `packages/docker/src/compose.ts`
 
 The manager is the single privileged tool on the server. Treat its access as
 root-equivalent. This page is the production checklist plus the model behind it.
@@ -20,6 +20,11 @@ root-equivalent. This page is the production checklist plus the model behind it.
 - **Instance isolation.** Each instance has its own secrets; clones and
   clone-restores get fresh secrets. CMS update requests are instance-scoped and
   the backend never trusts a browser-provided `instanceId`.
+- **HTTPS only in production.** A production instance's frontend Traefik router
+  sends HSTS (`Strict-Transport-Security`) with `stsSeconds=31536000`. The
+  header does not include `includeSubDomains`, because other hosts of the
+  domain are not this instance. Local instances publish HTTP on localhost and
+  do not get the header.
 
 ## Web UI / BFF posture
 
@@ -105,6 +110,8 @@ bundles.
       included in your log retention.
 - [ ] DNS points at this server; consider `--strict-dns` (and `TPFWB_PUBLIC_IP`
       for a hard server-IP comparison) for production installs.
+- [ ] Production instances are reached over HTTPS; the generated compose sends
+      HSTS for a year, without `includeSubDomains`.
 - [ ] Backups run on a schedule and are stored off-box.
 - [ ] Only the shared proxy has the Docker socket (read-only); no instance
       container does.

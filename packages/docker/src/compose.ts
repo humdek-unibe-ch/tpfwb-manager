@@ -13,7 +13,14 @@
  * - MySQL data lives in a per-instance persistent volume.
  */
 import { stringify } from 'yaml';
-import type { InstanceImages, InstanceMode, InstanceResourceConfig } from '@tpfwb/manager-schemas';
+import {
+  DATABASE_VOLUME,
+  PLUGIN_ARTIFACT_VOLUMES,
+  UPLOAD_VOLUMES,
+  type InstanceImages,
+  type InstanceMode,
+  type InstanceResourceConfig,
+} from '@tpfwb/manager-schemas';
 
 export const DEFAULT_PROXY_NETWORK = 'tpfwb_proxy';
 const DEFAULT_LOG_MAX_SIZE_MB = 10;
@@ -67,13 +74,13 @@ const ENV_CONTAINER_FILE = '/app/.env';
  * (web-served ESM/CSS bundles). See backend `AdminAssetService`,
  * `FormFileUploadService`, and `PluginArchivePromoter`.
  */
-const FORM_FILES_VOLUME = 'form_files';
+// The volume NAMES live in `@tpfwb/manager-schemas` (data-volumes.ts) so backup, restore,
+// clone and remove read the same list; only the container paths belong here.
+const [FORM_FILES_VOLUME, ASSETS_VOLUME] = UPLOAD_VOLUMES;
 const FORM_FILES_CONTAINER_DIR = '/app/var/form-files';
-const ASSETS_VOLUME = 'assets';
 const ASSETS_CONTAINER_DIR = '/app/var/assets';
-const PLUGIN_ARTIFACTS_VOLUME = 'plugin_artifacts';
+const [PLUGIN_ARTIFACTS_VOLUME, PLUGIN_ARTIFACTS_PUBLIC_VOLUME] = PLUGIN_ARTIFACT_VOLUMES;
 const PLUGIN_ARTIFACTS_CONTAINER_DIR = '/app/var/plugins';
-const PLUGIN_ARTIFACTS_PUBLIC_VOLUME = 'plugin_artifacts_public';
 const PLUGIN_ARTIFACTS_PUBLIC_CONTAINER_DIR = '/app/public/plugin-artifacts';
 /**
  * The uid/gid PHP runs as inside the published core images (www-data on the
@@ -171,6 +178,8 @@ export function buildInstanceCompose(spec: InstanceComposeSpec): ComposeDocument
       `traefik.http.routers.${id}.tls=true`,
       `traefik.http.routers.${id}.tls.certresolver=letsencrypt`,
       `traefik.http.services.${id}.loadbalancer.server.port=3000`,
+      `traefik.http.middlewares.${id}-hsts.headers.stsSeconds=31536000`,
+      `traefik.http.routers.${id}.middlewares=${id}-hsts`,
     ];
   } else {
     const port = spec.localPort;
@@ -258,7 +267,7 @@ export function buildInstanceCompose(spec: InstanceComposeSpec): ComposeDocument
   // `env_file`, so the operator's value would be ignored without a word.
 
   const mysql = baseService(spec.images.mysql, ['instance'], spec.resources, SECRET_AWARE_ENV);
-  mysql.volumes = ['mysql_data:/var/lib/mysql'];
+  mysql.volumes = [`${DATABASE_VOLUME}:/var/lib/mysql`];
   // The canonical baseline migration creates stored functions/procedures. With
   // MySQL 8.x binary logging enabled (the default), the non-root application
   // user cannot create routines unless the server trusts function creators, so
@@ -388,7 +397,7 @@ export function buildInstanceCompose(spec: InstanceComposeSpec): ComposeDocument
   };
 
   const volumes: Record<string, unknown> = {
-    mysql_data: { name: `${composeProjectName(id)}_mysql_data` },
+    [DATABASE_VOLUME]: { name: `${composeProjectName(id)}_${DATABASE_VOLUME}` },
     [PLUGIN_ARTIFACTS_VOLUME]: { name: `${composeProjectName(id)}_${PLUGIN_ARTIFACTS_VOLUME}` },
     [PLUGIN_ARTIFACTS_PUBLIC_VOLUME]: {
       name: `${composeProjectName(id)}_${PLUGIN_ARTIFACTS_PUBLIC_VOLUME}`,
