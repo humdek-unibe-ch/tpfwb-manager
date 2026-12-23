@@ -6,6 +6,7 @@
 - A new instance uses Redis `8.8` (D375)
 - Instance `.env` writes `SYMFONY_TRUSTED_HOSTS` for `backend`, `localhost`, `127.0.0.1` and, in production, the public domain (F741); operators can override the value
 - The install-test registry writes `mobilePreview: []` and a fast test checks the whole index (F800)
+- GitHub Actions are pinned to exact commits; the install-test workflow also runs when `e2e/**` changes, and its nightly cron is `23 3 * * *`
 - A new instance no longer gets an empty plugins folder (F73)
 - MySQL starts without --log-bin-trust-function-creators: no migration creates a stored routine (F771)
 - Backups of an active instance use maintenance mode and pause worker and scheduler, or stop backend, worker and scheduler when the backend does not answer; `--online` and the web **Online** option take an online backup; scheduled backups stay online

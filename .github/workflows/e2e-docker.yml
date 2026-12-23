@@ -31,9 +31,11 @@ on:
     # (still off the PR gate: ordinary code pushes do not match this filter).
     paths:
       - '.github/workflows/e2e-docker.yml'
+      - 'e2e/**'
   schedule:
-    # 03:17 UTC nightly (offset to avoid the top-of-hour runner crush).
-    - cron: '17 3 * * *'
+    # 03:23 UTC nightly (offset to avoid the top-of-hour runner crush).
+    # Moved from 03:17 so a push of this file registers the schedule again.
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
@@ -48,7 +50,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout manager
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tpfwb-manager
 
@@ -90,7 +92,7 @@ jobs:
           echo "Resolved refs (build branch: ${BRANCH}): backend=${BACKEND_REF} frontend=${FRONTEND_REF}"
 
       - name: Checkout backend (sibling)
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: humdek-unibe-ch/tpfwb-backend
           ref: ${{ steps.refs.outputs.backend }}
@@ -98,14 +100,14 @@ jobs:
           token: ${{ secrets.E2E_REPO_TOKEN || github.token }}
 
       - name: Checkout frontend (sibling)
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: humdek-unibe-ch/tpfwb-frontend
           ref: ${{ steps.refs.outputs.frontend }}
           path: tpfwb-frontend
           token: ${{ secrets.E2E_REPO_TOKEN || github.token }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm

@@ -103,6 +103,9 @@ The same journey runs in `.github/workflows/e2e-docker.yml` (workflow name
 `workflow_dispatch`, on a `push` that changes that workflow file or `e2e/**`,
 and on the nightly schedule `23 3 * * *` (03:23 UTC).
 
+Every external GitHub Action in `.github/workflows/` is named by its exact
+commit, with the version in a comment (`action@<commit> # <version>`).
+
 ### What every change must ship
 
 - A new feature: at least one test at the right layer.

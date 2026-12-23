@@ -31,8 +31,8 @@ jobs:
       COSIGN_PRIVATE_KEY: ${{ secrets.COSIGN_PRIVATE_KEY }}
       NOTIFICATION_EMAIL: ${{ secrets.NOTIFICATION_EMAIL }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
           cache: npm
@@ -53,7 +53,7 @@ jobs:
         run: npm run license:report | tee license-report.txt
 
       - name: Log in to GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -66,11 +66,11 @@ jobs:
       # fails against GHCR with "ERROR: unknown blob" after all layers have
       # uploaded (this killed the v1.0.8 release).
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build and push image
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
@@ -84,7 +84,7 @@ jobs:
             ${{ env.IMAGE }}:${{ github.ref_name }}
 
       - name: Generate SBOM (SPDX)
-        uses: anchore/sbom-action@v0
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           image: ${{ env.IMAGE }}:${{ github.ref_name }}
           format: spdx-json
@@ -97,7 +97,7 @@ jobs:
       # workflow fail with "unable to find version 0.28.0"; never pin this
       # action by mutable tag.
       - name: Scan image for vulnerabilities (Trivy)
-        uses: aquasecurity/trivy-action@57a97c7e7821a5776cebc9bb87c984fa69cba8f1 # 0.35.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: ${{ env.IMAGE }}:${{ github.ref_name }}
           format: sarif
@@ -112,7 +112,7 @@ jobs:
         # Advisory by design: the SARIF still ships as a release artifact, so
         # a code-scanning hiccup must never block a tagged release.
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
         with:
           sarif_file: trivy-results.sarif
 
@@ -131,7 +131,7 @@ jobs:
       # releases, so maintainers get a notification on every manager publish
       # exactly as they do for the frontend (Watch -> Custom -> Releases).
       - name: Publish the GitHub release (+ artifacts)
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           name: TPF Workbench Manager ${{ github.ref_name }}
           generate_release_notes: true
@@ -153,7 +153,7 @@ jobs:
       - name: Send release notification email (SMTP, optional)
         if: ${{ env.NOTIFICATION_EMAIL != '' }}
         continue-on-error: true
-        uses: dawidd6/action-send-mail@v4
+        uses: dawidd6/action-send-mail@23dcd4cda5c371c0d0ce1dc09d65d627bf91018d # v25
         with:
           server_address: ${{ secrets.MAIL_SERVER }}
           server_port: ${{ secrets.MAIL_PORT }}
