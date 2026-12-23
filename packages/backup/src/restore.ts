@@ -7,8 +7,8 @@
  * valid safety point. Restore/clone must refuse mismatched backups unless a
  * documented disaster-recovery import path is used.
  */
-import type { BackupManifest } from '@tpfwb/manager-schemas';
-import { verifyBackupIntegrity, type IntegrityResult } from './manifest.js';
+import { DATA_VOLUMES, type BackupManifest } from '@tpfwb/manager-schemas';
+import { filesForBackupArea, verifyBackupIntegrity, type IntegrityResult } from './manifest.js';
 
 export type RestoreMode = 'same_instance' | 'restore_as_clone';
 
@@ -56,6 +56,19 @@ export function validateBackupForRestore(
   for (const area of requiredAreas) {
     if (!manifest.includedAreas.includes(area)) {
       errors.push(`Backup does not include required data area "${area}".`);
+    }
+  }
+
+  // An area name is only a promise: every area the backup claims (or the
+  // caller requires) must also carry the files that area is made of. Without
+  // this a manifest that names `uploads` but lists no archives would restore
+  // "successfully" with the files silently missing.
+  const listed = new Set(manifest.files.map((f) => f.path));
+  for (const area of new Set([...requiredAreas, ...manifest.includedAreas])) {
+    for (const file of filesForBackupArea(area)) {
+      if (!listed.has(file)) {
+        errors.push(`Backup area "${area}" is incomplete: ${file} is not part of the backup.`);
+      }
     }
   }
 
@@ -107,7 +120,7 @@ export function planRestore(req: RestoreRequest, manifest: BackupManifest): Rest
     preserveSecrets,
     generateNewSecrets,
     steps,
-    preservedDuringStop: ['mysql_data', 'form_files', 'assets', 'plugin_artifacts'],
+    preservedDuringStop: [...DATA_VOLUMES],
     forbiddenCommands: ['docker compose down -v', 'docker volume rm <mysql_data>'],
   };
 }

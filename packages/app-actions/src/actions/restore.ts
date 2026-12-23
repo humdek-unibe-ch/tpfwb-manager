@@ -7,7 +7,7 @@
  */
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { formatTrustedKeysEnv } from '@tpfwb/manager-schemas';
+import { PLUGIN_ARTIFACT_VOLUMES, UPLOAD_VOLUMES, formatTrustedKeysEnv } from '@tpfwb/manager-schemas';
 import type { BackupManifest, InstanceLock, InstanceManifest } from '@tpfwb/manager-schemas';
 import {
   buildInstanceRouting,
@@ -32,6 +32,7 @@ import {
   planClone,
   planRestore,
   validateBackupForRestore,
+  volumeArchiveName,
   type BackupValidation,
   type ClonePlan,
   type CloneRequest,
@@ -43,7 +44,6 @@ import {
   APP_DB_DUMP_CMD,
   copyAdminPasswordToClone,
   importDatabaseWithRetry,
-  pathExists,
   readManifestFriendly,
   releaseShapesFromLock,
   restorePluginStateAfterRecreate,
@@ -53,6 +53,7 @@ import {
   type ActionDeps,
   type OperationProgress,
 } from './shared.js';
+import { quiesceJournalIo, readInterruptedUpdate } from './backup.js';
 
 // ---------------------------------------------------------------------------
 // instance restore (validate + plan; never destructive by itself)
@@ -172,17 +173,13 @@ export async function instanceRestore(
   await step('stop', 'Stopping the instance (volumes kept)…');
   await deps.runner.run(paths.dir, composeCommands.stop());
 
-  // 2. Restore persistent volumes from the backup archives (when present).
+  // 2. Restore persistent volumes from the backup archives. The validation above
+  // already proved every archive of every required area is part of the backup
+  // (and checksummed), so none is skipped: a missing file fails loudly here
+  // instead of restoring "successfully" with the uploads gone.
   await step('volumes', 'Restoring uploads & plugin artifacts…');
-  for (const area of ['form_files', 'assets']) {
-    const tgz = path.join(backupDir, `${area}.tgz`);
-    if (await pathExists(tgz)) await deps.extractVolume(tgz, `${project}_${area}`);
-  }
-  const pluginTgz = path.join(backupDir, 'plugin_artifacts.tgz');
-  if (await pathExists(pluginTgz)) await deps.extractVolume(pluginTgz, `${project}_plugin_artifacts`);
-  const pluginPublicTgz = path.join(backupDir, 'plugin_artifacts_public.tgz');
-  if (await pathExists(pluginPublicTgz)) {
-    await deps.extractVolume(pluginPublicTgz, `${project}_plugin_artifacts_public`);
+  for (const volume of [...UPLOAD_VOLUMES, ...PLUGIN_ARTIFACT_VOLUMES]) {
+    await deps.extractVolume(path.join(backupDir, volumeArchiveName(volume)), `${project}_${volume}`);
   }
 
   // 3. Start MySQL only, wait until ready, import the database dump.
@@ -275,6 +272,35 @@ export async function instanceRestore(
     instanceId,
     restoredManifest.versions.tpfwb,
   );
+
+  // A cut-off update left maintenance on inside a container that this restore
+  // recreated, so the lock is gone with the old container. Switch it off here
+  // and drop the update journal; a failure keeps the journal for a retry.
+  if (!isClone) {
+    const interrupted = await readInterruptedUpdate(deps, instanceId);
+    if (interrupted) {
+      try {
+        await deps.runner.run(paths.dir, [
+          'exec',
+          '-T',
+          'backend',
+          'php',
+          'bin/console',
+          'tpfwb:maintenance',
+          '--disable',
+          '--actor=tpfwb-manager',
+        ]);
+        await quiesceJournalIo.remove(paths.quiesceJournalPath);
+      } catch (err) {
+        throw new Error(
+          `The restore of "${instanceId}" finished, but maintenance mode could not be switched off ` +
+            `(${err instanceof Error ? err.message : String(err)}). ` +
+            `Fix: docker compose -f ${paths.composePath} exec backend php bin/console tpfwb:maintenance --disable --actor=tpfwb-manager`,
+          { cause: err },
+        );
+      }
+    }
+  }
 
   // 8. Health.
   await step('health', 'Health check…');
@@ -438,16 +464,14 @@ export async function instanceClone(
     await phase('volumes', 'Copying uploads and plugin artifacts from the source (read-only).');
   }
   if (plan.copyUploads) {
-    for (const area of ['form_files', 'assets']) {
-      await deps.copyVolume(`${sourceProject}_${area}`, `${targetProject}_${area}`);
+    for (const volume of UPLOAD_VOLUMES) {
+      await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
     }
   }
   if (plan.copyPluginArtifacts) {
-    await deps.copyVolume(`${sourceProject}_plugin_artifacts`, `${targetProject}_plugin_artifacts`);
-    await deps.copyVolume(
-      `${sourceProject}_plugin_artifacts_public`,
-      `${targetProject}_plugin_artifacts_public`,
-    );
+    for (const volume of PLUGIN_ARTIFACT_VOLUMES) {
+      await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
+    }
   }
 
   // Bring up the clone's MySQL, then copy the database from the (untouched)
