@@ -208,8 +208,7 @@ export interface InstanceLock {
      * persisted at install/update time. This is the authoritative source for a
      * frontend-only update's "does the running core accept this frontend?" gate,
      * so the constraint is ALWAYS enforceable even when the core release has
-     * since left the registry index. Required on every lock (no legacy soft
-     * default).
+     * since left the registry index. Required on every lock.
      */
     requiredFrontendRange: string;
     /**
