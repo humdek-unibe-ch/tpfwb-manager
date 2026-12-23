@@ -270,7 +270,7 @@ export async function importDatabaseWithRetry(deps: ActionDeps, instanceDir: str
   throw new Error(`Database import failed after ${attempts} attempts: ${errMessage(lastErr)}`);
 }
 
-export const DEFAULT_SERVICE_IMAGES = { mysql: 'mysql:8.4', redis: 'redis:7.2', mercure: 'dunglas/mercure:v0.18' };
+export const DEFAULT_SERVICE_IMAGES = { mysql: 'mysql:8.4', redis: 'redis:8.8', mercure: 'dunglas/mercure:v0.18' };
 
 /**
  * `mysqldump` of every APPLICATION database, run inside the instance's mysql

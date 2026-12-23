@@ -16,7 +16,7 @@ const images: InstanceImages = {
   scheduler: 'ghcr.io/x/scheduler:1.5.0@sha256:s',
   worker: 'ghcr.io/x/worker:1.5.0@sha256:w',
   mysql: 'mysql:8.4',
-  redis: 'redis:7.2',
+  redis: 'redis:8.8',
   mercure: 'dunglas/mercure:0.18',
 };
 

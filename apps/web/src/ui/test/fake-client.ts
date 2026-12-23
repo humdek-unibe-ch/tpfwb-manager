@@ -117,7 +117,7 @@ export function fakeManifest(overrides: Partial<InstanceManifest> = {}): Instanc
       scheduler: 'ghcr.io/humdek-unibe-ch/tpfwb-scheduler:0.1.0',
       worker: 'ghcr.io/humdek-unibe-ch/tpfwb-worker:0.1.0',
       mysql: 'mysql:8.4',
-      redis: 'redis:7.4',
+      redis: 'redis:8.8',
       mercure: 'dunglas/mercure:v0.16',
     },
     routing: {

@@ -53,7 +53,7 @@ const MANIFEST: InstanceManifest = {
     scheduler: 's',
     worker: 'w',
     mysql: 'mysql:8.4',
-    redis: 'redis:7.2',
+    redis: 'redis:8.8',
     mercure: 'dunglas/mercure:0.18',
   },
   routing: {

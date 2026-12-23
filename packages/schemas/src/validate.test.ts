@@ -49,7 +49,7 @@ const validManifest: InstanceManifest = {
     scheduler: 'ghcr.io/humdek-unibe-ch/tpfwb-scheduler:0.1.0',
     worker: 'ghcr.io/humdek-unibe-ch/tpfwb-worker:0.1.0',
     mysql: 'mysql:8.4',
-    redis: 'redis:7.2',
+    redis: 'redis:8.8',
     mercure: 'dunglas/mercure:0.18',
   },
   routing: {
@@ -82,7 +82,7 @@ const validLock: InstanceLock = {
   },
   services: {
     mysql: { image: 'mysql:8.4', digest: 'sha256:m' },
-    redis: { image: 'redis:7.2', digest: 'sha256:r' },
+    redis: { image: 'redis:8.8', digest: 'sha256:r' },
     mercure: { image: 'dunglas/mercure:0.18', digest: 'sha256:me' },
   },
   plugins: {
