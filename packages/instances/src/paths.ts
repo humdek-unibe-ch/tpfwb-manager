@@ -11,7 +11,6 @@ export interface InstancePaths {
   secretsDir: string;
   manifestPath: string;
   lockPath: string;
-  pluginsDir: string;
   backupsDir: string;
   logsDir: string;
   updateOpsDir: string;
@@ -41,7 +40,6 @@ export function instancePaths(instanceId: string, root: string = DEFAULT_ROOT): 
     secretsDir: path.join(dir, 'secrets'),
     manifestPath: path.join(dir, 'tpfwb.instance.json'),
     lockPath: path.join(dir, 'tpfwb.lock.json'),
-    pluginsDir: path.join(dir, 'plugins'),
     backupsDir: path.join(dir, 'backups'),
     logsDir: path.join(dir, 'logs'),
     updateOpsDir: path.join(dir, 'update-operations'),
@@ -55,7 +53,6 @@ export function instanceDirectories(paths: InstancePaths): string[] {
   return [
     paths.dir,
     paths.secretsDir,
-    paths.pluginsDir,
     paths.backupsDir,
     paths.logsDir,
     paths.updateOpsDir,
