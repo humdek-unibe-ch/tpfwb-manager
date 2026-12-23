@@ -19,7 +19,7 @@
  * resulting inventory mutation, and refuses unsafe requests by returning errors.
  * The CLI action executes the plan.
  */
-import type { InstanceStatus, ServerInventory } from '@tpfwb/manager-schemas';
+import { DATA_VOLUMES, type InstanceStatus, type ServerInventory } from '@tpfwb/manager-schemas';
 import { instancePaths } from './paths.js';
 
 export type RemoveMode = 'disable' | 'remove_containers_keep_data' | 'full_delete';
@@ -57,16 +57,11 @@ export interface RemovePlan {
 
 /**
  * Persistent Docker volume names of one compose project, in a stable order.
- * The single list used by remove, orphan scans and install-time reclaim.
+ * The single list used by remove, orphan scans and install-time reclaim; the
+ * names come from `DATA_VOLUMES` in `@tpfwb/manager-schemas`.
  */
 export function instanceDataVolumeNames(composeProject: string): string[] {
-  return [
-    `${composeProject}_mysql_data`,
-    `${composeProject}_plugin_artifacts`,
-    `${composeProject}_plugin_artifacts_public`,
-    `${composeProject}_form_files`,
-    `${composeProject}_assets`,
-  ];
+  return DATA_VOLUMES.map((volume) => `${composeProject}_${volume}`);
 }
 
 function emptyPlan(req: RemoveRequest, composeProject: string, errors: string[]): RemovePlan {
