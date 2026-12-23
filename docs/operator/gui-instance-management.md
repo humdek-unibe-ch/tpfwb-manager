@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `1.4.7+`)
-Last verified: 2026-12-14 (rebrand close-out: old short names renamed, D296); 2026-06-16 (scheduler settings: 2026-11-28)
-Source of truth: `packages/docker/src/env.ts`, `apps/web/src/server.ts`, `apps/web/src/instances.ts`, `apps/web/src/jobs.ts`, `apps/web/src/poller.ts`, `apps/web/src/ui/features/manager/`, `apps/web/src/ui/lib/manager-events.ts`
+Last verified: 2026-12-22
+Source of truth: `packages/docker/src/env.ts`, `apps/web/src/server.ts`, `apps/web/src/instances.ts`, `apps/web/src/jobs.ts`, `apps/web/src/instances/adapter.ts`, `apps/web/src/poller.ts`, `apps/web/src/ui/features/manager/`, `apps/web/src/ui/lib/manager-events.ts`
 
 The web UI is **one operations console** that manages the full instance
 lifecycle from the browser: list and inspect instances, run health checks,
@@ -133,9 +133,16 @@ manager version + self-update status, and the **Instances** section.
   first, then execute; it swaps **only** the frontend container (no database
   migration, no full backup, no maintenance window) and rolls the frontend back
   on failure. See [update.md](update.md#frontend-only-updates).
-- **Backups** — create a backup, or restore one. A restore **always takes an
-  automatic pre-restore backup first**, so the pre-restore state stays
-  recoverable. The backup file stays on the server (the GUI shows the path;
+- **Backups** — create a backup, or restore one. A restore takes an
+  **automatic pre-restore backup first**, so the pre-restore state stays
+  recoverable. When the site is still closed after an update that stopped
+  while replacing the version, the restore skips that extra backup: the update
+  already made one, and a new backup would refuse. By default a backup is
+  **consistent**: the site is in maintenance mode and worker + scheduler pause
+  while it runs. Tick **Online (no downtime)** to skip that; an upload during
+  the backup can then leave the files and the database slightly apart (see
+  [backup & restore](backup-restore.md#what-is-in-a-backup-and-downtime)). The
+  backup file stays on the server (the GUI shows the path;
   there is no browser download). Each backup carries an **origin badge**
   (manual / scheduled / pre-update / pre-restore), and the **schedule card**
   manages the automatic nightly backup: enable toggle, time, GFS retention
@@ -165,9 +172,12 @@ manager version + self-update status, and the **Instances** section.
   manifest**, so they survive future updates, clones and address changes (they
   are re-applied to the regenerated `.env`). Manager-owned structural keys
   (instance id, internal Docker URLs, JWT key paths, plugin trust, version
-  stamps) are shown **read-only**, and `MAILER_DSN` is read-only here on purpose
-  — a real SMTP DSN can carry credentials, so configure it through the **Email**
-  dialog (it is stored in the restricted `secrets.env`, never the plain `.env`).
+  stamps, `CACHE_PREFIX_SEED` (the Redis cache prefix, always the instance id)
+  and `SCHEDULED_JOBS_LIMIT` (how many due jobs one scheduler run may take,
+  default `50`)) are shown **read-only**, and `MAILER_DSN` is read-only here on
+  purpose — a real SMTP DSN can carry credentials, so configure it through the
+  **Email** dialog (it is stored in the restricted `secrets.env`, never the
+  plain `.env`).
   The editor never displays secrets. Applying recreates the containers. CLI
   equivalent: `tpfwb-manager instance env <id> [--set KEY=VALUE …] [--unset KEY …]`.
   The **login brute-force limits** are editable here too:
@@ -175,12 +185,33 @@ manager version + self-update status, and the **Instances** section.
   default `15` per `15minutes`), `AUTH_2FA_MAX_ATTEMPTS` / `AUTH_2FA_WINDOW`
   (wrong 2FA codes, default `15` per `15minutes`) and
   `AUTH_RECOVERY_MAX_REQUESTS` / `AUTH_RECOVERY_WINDOW` (password-reset emails
-  per address, default `3` per `1hour`). Write windows without spaces
-  (`30minutes`, `2hours`).
+  per account, default `3` per `1hour`), and the per-visitor-address limits
+  `AUTH_IP_MAX_ATTEMPTS` / `AUTH_IP_WINDOW` (default `100` per `15minutes`) and
+  `AUTH_RECOVERY_IP_MAX_REQUESTS` / `AUTH_RECOVERY_IP_WINDOW` (default `20` per
+  `1hour`), which count only when the backend sees the visitor's address.
+  Registrations have the same two limits: `AUTH_REGISTER_MAX_REQUESTS` /
+  `AUTH_REGISTER_WINDOW` per email (default `5` per `1hour`) and
+  `AUTH_REGISTER_IP_MAX_REQUESTS` / `AUTH_REGISTER_IP_WINDOW` per visitor
+  address (default `100` per `1hour`). Write
+  windows without spaces (`30minutes`, `2hours`).
+  `SCHEDULED_JOBS_CONCURRENCY` is refused unless it is a whole number from 1 to
+  32; a refused save leaves `.env` unchanged.
+  `SYMFONY_TRUSTED_PROXIES` is editable here too: it lists the addresses Symfony
+  trusts as proxies (default
+  `127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16`, the private ranges).
+  The backend is reached only through the instance network, where the frontend
+  BFF and the mobile preview proxy forward the visitor address as
+  `X-Forwarded-For`. Trusting those ranges lets the per-address sign-in limit
+  see the visitor. The backend publishes no port, so nothing outside the
+  instance network reaches it. An operator who puts another proxy in front
+  of the instance can set a tighter or different range here.
   The **scheduler loop** is editable too (manager 1.8.0 and later):
   `SCHEDULED_JOBS_TICK_SECONDS` (the longest pause between two checks for due
   jobs, default `60`) and `SCHEDULED_JOBS_CONCURRENCY` (how many due jobs run at
-  the same time, a whole number from 1 to 32, default `4`). A job that is due at
+  the same time, a whole number from 1 to 32, default `4`). The per-run limit
+  `SCHEDULED_JOBS_LIMIT` (default `50`) is manager-owned and is not editable
+  here. `CACHE_PREFIX_SEED` is always the instance id, so two instances that
+  share a Redis do not read each other's cache keys. A job that is due at
   once does not wait for the next check: it wakes the scheduler and starts
   within about two seconds. An instance installed before 1.8.0 still runs the
   old scheduler command, which ignores the concurrency, until its next core
@@ -280,8 +311,8 @@ to a short poll of `GET /api/operations/:id` only while the stream is down).
 | `GET /api/instances/:id` | Instance detail. |
 | `POST /api/instances/:id/health` | Run a health check (synchronous). |
 | `GET /api/instances/:id/backups` | List backups (with origin). |
-| `POST /api/instances/:id/backups` | Create a backup. |
-| `POST /api/instances/:id/backups/:backupId/restore` | Pre-restore backup, then restore. |
+| `POST /api/instances/:id/backups` | Create a backup (`mode`: `maintenance` or `online`). |
+| `POST /api/instances/:id/backups/:backupId/restore` | Pre-restore backup (skipped when a cut-off update already made one), then restore. |
 | `GET /api/instances/:id/backup-schedule` | Schedule policy + last/next run + disk footprint. |
 | `PUT /api/instances/:id/backup-schedule` | Update the schedule policy (validated server-side). |
 | `POST /api/instances/:id/update/dry-run` | Resolve plan + preflight (synchronous). |

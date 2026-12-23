@@ -19,6 +19,7 @@ import {
 } from '../instance-validation.js';
 import { LOG_SERVICES } from '../instances.js';
 import type {
+  BackupInstanceRequest,
   CloneInstanceRequest,
   CreateInstanceRequest,
   FrontendUpdateInstanceRequest,
@@ -272,7 +273,13 @@ export async function routeInstanceManagement(
     return true;
   }
   if (rest === '/backups' && ctx.method === 'POST') {
-    await start('instance_backup', instanceId, (opCtx) => im.instances.backup(instanceId, opCtx));
+    // Only the two known modes pass; anything else is rejected, never guessed.
+    const body = (ctx.body ?? {}) as Partial<BackupInstanceRequest>;
+    if (body.mode !== undefined && body.mode !== 'maintenance' && body.mode !== 'online') {
+      throw new HttpError(400, 'Backup mode must be "maintenance" or "online".');
+    }
+    const req: BackupInstanceRequest = body.mode === undefined ? {} : { mode: body.mode };
+    await start('instance_backup', instanceId, (opCtx) => im.instances.backup(instanceId, req, opCtx));
     return true;
   }
   const restoreMatch = /^\/backups\/([a-z0-9-]+)\/restore$/i.exec(rest);

@@ -208,8 +208,7 @@ export interface InstanceLock {
      * persisted at install/update time. This is the authoritative source for a
      * frontend-only update's "does the running core accept this frontend?" gate,
      * so the constraint is ALWAYS enforceable even when the core release has
-     * since left the registry index. Required on every lock (no legacy soft
-     * default).
+     * since left the registry index. Required on every lock.
      */
     requiredFrontendRange: string;
     /**
@@ -571,6 +570,37 @@ export interface SupportBundleMeta {
   redactionApplied: true;
   contents: string[];
 }
+
+/**
+ * On-disk journal a maintenance backup writes before it pauses writers.
+ * A later run (next backup, or `instance repair`) undoes what it records when
+ * the manager died mid-backup.
+ */
+export interface BackupQuiesceJournal {
+  kind: 'backup';
+  via: 'maintenance' | 'stop';
+  enabledByUs: boolean;
+  startedAt: string;
+  operationId?: string;
+}
+
+/**
+ * On-disk journal a core update writes while the instance is closed.
+ * `paused`: nothing of the new version is in place yet; the next backup or
+ * repair may reopen the site. `replacing`: the new version is in place and
+ * the database may be half changed; the site stays closed until a restore.
+ */
+export interface UpdateJournal {
+  kind: 'update';
+  phase: 'paused' | 'replacing';
+  enabledByUs: boolean;
+  targetVersion: string;
+  backupId?: string;
+  startedAt: string;
+  operationId?: string;
+}
+
+export type QuiesceJournal = BackupQuiesceJournal | UpdateJournal;
 
 // ---------------------------------------------------------------------------
 // CMS-facing system/version + update contracts

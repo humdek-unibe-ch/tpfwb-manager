@@ -23,7 +23,7 @@ This repository is **not** a TPF Workbench backend, frontend, or plugin. It orch
 
 ## Tech Stack
 
-- TypeScript (strict), Node.js `>=22`, ESM-only (`"type": "module"`).
+- TypeScript (strict), Node.js `>=26`, ESM-only (`"type": "module"`).
 - npm **workspaces** monorepo: `packages/*` (domain libraries) + `apps/*` (CLI + web UI).
 - `commander` for the CLI; `yaml` for Compose/manifest IO; `tweetnacl` for Ed25519 verification; `ajv` + `ajv-formats` for JSON Schema validation; `semver` for compatibility/resolver logic.
 - Docker Engine + Compose v2 are runtime dependencies of the *managed server*, never of the unit test suite.
@@ -156,7 +156,7 @@ These are the canonical TPF Workbench testing policy, shared verbatim across the
 9. All test data writes use the `qa.` / `qa-` / `qa_` prefix. Tests never create/update/delete non-QA business records. Read-only access to system baselines (languages, permissions, styles, lookups, plugin metadata, role/group/page-type) is allowed.
 10. Tests self-clean (DAMA transaction rollback or an explicit `afterEach`). Integration/golden tests pass the `QaCleanupVerifier` (or the per-repo equivalent).
 11. Do not mock domain behaviour in integration/golden tests. Unit tests may use deterministic test doubles but must not hide real business logic. Mock external dependencies (network, time, filesystem) at the boundary only.
-12. Date/time tests use `Symfony\Bridge\PhpUnit\ClockMock` (PHP), `vi.useFakeTimers()` (Vitest), or `page.clock.install()` (Playwright).
+12. Date/time tests use `Symfony\Component\Clock\Test\ClockSensitiveTrait` and `MockClock` (PHP), `vi.useFakeTimers()` (Vitest), or `page.clock.install()` (Playwright).
 13. Mercure events are verified via `MercureTestRecorder` (backend) or `mockMercureHub` (shared); never by polling.
 14. Anti-flakiness: no `sleep()`, no external internet, no random IDs in fixtures or assertions, no order-dependent tests, no developer-machine absolute paths.
 15. The full suite passes in random order. `composer test:random` (or the per-repo equivalent) runs nightly.

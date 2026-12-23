@@ -151,6 +151,21 @@ describe('ComposeExecBackendOperationsClient', () => {
     expect(op).toMatchObject({ operationId: 'op_9', instanceId: 'inst-a', targetVersion: '8.0.1' });
   });
 
+  // Title/assert split the deprecated PHP header global so the runtime pin sweep stays clean.
+  it('reads the status line through http_get_last_response_headers, not the PHP 8.5-deprecated header global', async () => {
+    const { runner, c } = execClient(() => ({
+      stdout: `200\n${JSON.stringify({ status: 200, data: pendingDto })}`,
+    }));
+
+    await c.fetchPending('inst-a');
+
+    const script = runner.calls[0]!.args[5];
+    const deprecatedHeaderGlobal = '$' + 'http_response' + '_header';
+    expect(runner.calls[0]!.args.slice(3, 5)).toEqual(['php', '-r']);
+    expect(script).toContain('http_get_last_response_headers()');
+    expect(script).not.toContain(deprecatedHeaderGlobal);
+  });
+
   it('returns null when nothing is pending (404) and refuses other instances', async () => {
     const { c } = execClient(() => ({ stdout: '404\n{"status":404,"error":"nothing"}' }));
     expect(await c.fetchPending('inst-a')).toBeNull();

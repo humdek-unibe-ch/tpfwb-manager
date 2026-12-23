@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TrustedKeysFile } from '@tpfwb/manager-schemas';
 import { RecordingComposeRunner, type ComposeResult } from '@tpfwb/manager-docker';
 import { ManifestStore, instancePaths, serverInventoryPath } from '@tpfwb/manager-instances';
-import { instanceBackup, instanceHealth, instanceInstall, instanceList, instanceRepair, serverInit } from '@tpfwb/manager-app-actions';
+import { instanceBackup, instanceHealth, instanceInstall, instanceList, instanceRepair, recoverInterruptedQuiesce, serverInit } from '@tpfwb/manager-app-actions';
 import type { ActionDeps } from '@tpfwb/manager-app-actions';
 import { buildActionDeps, readExample } from './cli-test-support.js';
 
@@ -156,6 +156,41 @@ describe('instance repair + broken-instance forgiveness', () => {
     expect(healthy.source).toBe('intact');
 
     await expect(instanceRepair(d, 'ghost')).rejects.toThrow(/nothing to repair/);
+  });
+
+  it('repair undoes a leftover backup quiesce journal', async () => {
+    const base = await repairDeps();
+    await installWebsite1(base);
+    const journalPath = instancePaths('website1', root).quiesceJournalPath;
+    await writeFile(
+      journalPath,
+      JSON.stringify({
+        kind: 'backup',
+        via: 'maintenance',
+        enabledByUs: true,
+        startedAt: '2026-11-11T10:00:00.000Z',
+      }) + '\n',
+    );
+    const calls: string[] = [];
+    const d: ActionDeps = {
+      ...base,
+      runner: {
+        async run(instanceDir, args) {
+          calls.push(args.join(' '));
+          return base.runner.run(instanceDir, args);
+        },
+      },
+    };
+
+    const res = await instanceRepair(d, 'website1');
+
+    expect(res.repaired).toBe(true);
+    expect(res.notes.join(' ')).toMatch(/interrupted backup quiesce/);
+    expect(calls.some((c) => c.includes('tpfwb:maintenance') && c.includes('--disable'))).toBe(true);
+    expect(calls).toContain('start worker scheduler');
+    await expect(readFile(journalPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    // Direct recover is a no-op once the journal is gone.
+    expect(await recoverInterruptedQuiesce(d, 'website1')).toEqual({ recovered: false, notes: [] });
   });
 
 });

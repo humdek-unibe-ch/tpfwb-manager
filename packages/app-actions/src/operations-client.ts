@@ -193,7 +193,7 @@ const EXEC_PHP_SCRIPT = [
   "$h=\"Authorization: Bearer $t\\r\\nAccept: application/json\\r\\nContent-Type: application/json\\r\\n\";",
   "$c=stream_context_create(['http'=>['method'=>$m,'header'=>$h,'content'=>$b??'','ignore_errors'=>true,'timeout'=>30]]);",
   `$r=@file_get_contents('http://127.0.0.1:${EXEC_BACKEND_PORT}'.$p,false,$c);`,
-  '$s=0;foreach($http_response_header??[] as $l){if(preg_match("#^HTTP/\\\\S+\\\\s+(\\\\d{3})#",$l,$mm)){$s=(int)$mm[1];}}',
+  '$s=0;foreach(http_get_last_response_headers()??[] as $l){if(preg_match("#^HTTP/\\\\S+\\\\s+(\\\\d{3})#",$l,$mm)){$s=(int)$mm[1];}}',
   'echo $s,"\\n",$r===false?"":$r;',
 ].join('');
 

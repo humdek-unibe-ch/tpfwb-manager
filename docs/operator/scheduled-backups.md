@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `1.4.0+`)
-Last verified: 2026-06-13
-Source of truth: `packages/backup/src/schedule.ts`, `packages/backup/src/retention.ts`, `apps/cli/src/actions.ts`, `apps/web/src/backup-scheduler.ts`
+Last verified: 2026-12-22
+Source of truth: `packages/backup/src/schedule.ts`, `packages/backup/src/retention.ts`, `packages/app-actions/src/actions/backup.ts`, `apps/web/src/backup-scheduler.ts`
 
 The manager can take a **nightly backup of every instance automatically** and
 keep the backup set bounded with a **GFS (grandfather-father-son) retention
@@ -35,6 +35,11 @@ taken twice — even when the GUI loop and a cron job overlap.
 Times are interpreted in the **manager server's local time zone**. Catch-up is
 bounded: if the manager was down past the scheduled time (even for a week), it
 takes exactly **one** backup on the next opportunity — never a storm.
+
+Scheduled backups run **online**: nothing is paused and the site stays up, so an
+upload or delete during the run can leave the dump and the file archives
+slightly apart (the manifest says `"mode": "online"`). Take a manual backup for
+a consistent one; see [backup & restore](backup-restore.md#what-is-in-a-backup-and-downtime).
 
 ## Enable a schedule
 

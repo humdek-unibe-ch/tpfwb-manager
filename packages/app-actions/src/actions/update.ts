@@ -14,6 +14,7 @@ import type {
   MobilePreviewRelease,
   PluginRelease,
   ReleaseChannel,
+  UpdateJournal,
 } from '@tpfwb/manager-schemas';
 import {
   evaluateMobilePluginCompatibility,
@@ -39,10 +40,13 @@ import {
   type UpdateStepResult,
 } from '@tpfwb/manager-core';
 import {
+  InstanceLockedError,
   LockStore,
   ManifestStore,
   instancePaths,
+  withInstanceOwnership,
   writeFileAtomic,
+  writeJsonAtomic,
 } from '@tpfwb/manager-instances';
 import {
   fetchAllFrontends,
@@ -55,7 +59,7 @@ import {
   restorePluginStateAfterRecreate,
   type ActionDeps,
 } from './shared.js';
-import { instanceBackup } from './backup.js';
+import { instanceBackup, probeMaintenance, quiesceJournalIo, recoverInterruptedQuiesce } from './backup.js';
 
 // ---------------------------------------------------------------------------
 // instance update (dry-run + execute)
@@ -74,6 +78,12 @@ export interface InstanceUpdateOptions {
    * (best-effort — a throwing hook never breaks the update).
    */
   onStep?: (step: UpdateStepResult) => void | Promise<void>;
+  /**
+   * When the caller already holds the instance lock (web operation runner),
+   * the pre-update backup nests under that ownership.
+   */
+  heldByOperationId?: string;
+  operationId?: string;
 }
 
 export async function instanceUpdate(deps: ActionDeps, instanceId: string, opts: InstanceUpdateOptions): Promise<{ plan: UpdatePlan; executed: boolean; report?: Awaited<ReturnType<typeof executeUpdate>> }> {
@@ -141,6 +151,18 @@ export async function instanceUpdate(deps: ActionDeps, instanceId: string, opts:
     return { plan, executed: false };
   }
 
+  try {
+    return await withInstanceOwnership(
+      deps.root,
+      instanceId,
+      { heldByOperationId: opts.heldByOperationId, operationId: opts.operationId },
+      async (operationId) => {
+        opts = { ...opts, heldByOperationId: operationId, operationId };
+        await recoverInterruptedQuiesce(deps, instanceId, { heldByOperationId: operationId });
+
+  if (plan.core === null || plan.frontend === null || plan.targetVersion === null) {
+    return { plan, executed: false };
+  }
   const paths = instancePaths(instanceId, deps.root);
   const lockStore = new LockStore(instanceId, deps.root);
   const core = plan.core;
@@ -182,7 +204,7 @@ export async function instanceUpdate(deps: ActionDeps, instanceId: string, opts:
     | null = null;
 
   const report = await executeUpdate(
-    { instanceId, targetVersion: plan.targetVersion!, preflightId: `cli-${Date.now()}`, approvedByUserId: 0, audit: { at: deps.now?.() ?? new Date().toISOString(), actorUserId: 0, requestedInstanceId: instanceId, trustedInstanceId: instanceId, allowed: true, reason: 'cli operator' } },
+    { instanceId, targetVersion: plan.targetVersion, preflightId: `cli-${Date.now()}`, approvedByUserId: 0, audit: { at: deps.now?.() ?? new Date().toISOString(), actorUserId: 0, requestedInstanceId: instanceId, trustedInstanceId: instanceId, allowed: true, reason: 'cli operator' } },
     plan,
     {
       runner: deps.runner,
@@ -190,7 +212,13 @@ export async function instanceUpdate(deps: ActionDeps, instanceId: string, opts:
       // Real backup before any mutation. executeUpdate aborts (no rollback)
       // when this throws, so a failed backup safely stops the update.
       takeBackup: async () => {
-        const backup = await instanceBackup(deps, instanceId, { mode: 'maintenance', origin: 'pre_update' });
+        const backup = await instanceBackup(deps, instanceId, {
+          mode: 'maintenance',
+          origin: 'pre_update',
+          keepPaused: true,
+          ...(opts.heldByOperationId ? { heldByOperationId: opts.heldByOperationId } : {}),
+          ...(opts.operationId ? { operationId: opts.operationId } : {}),
+        });
         return { backupId: backup.backupId };
       },
       // Capture the previous config + lock/manifest before applyArtifacts
@@ -287,11 +315,79 @@ export async function instanceUpdate(deps: ActionDeps, instanceId: string, opts:
       stopServices: async (names) => {
         await deps.runner.run(paths.dir, [...composeCommands.stop(), ...names]);
       },
+      // Recreate the private services of the new images while the frontend
+      // stays down, so the new backend can take the maintenance lock before
+      // anything reachable from outside starts. Worker and scheduler stay
+      // stopped until the final `up`, so they cannot write before that lock.
+      startWithoutFrontend: async () => {
+        await deps.runner.run(paths.dir, ['up', '-d', 'backend', 'mysql', 'redis', 'mercure']);
+      },
+      resumeServices: async () => {
+        await deps.runner.run(paths.dir, composeCommands.startServices(['worker', 'scheduler']));
+      },
+      markPhase: async (phase, backupId) => {
+        await writeUpdateJournal(deps, instanceId, plan.targetVersion!, operationId, phase, backupId);
+      },
       ...(opts.onStep ? { onStep: opts.onStep } : {}),
     },
   );
 
-  return { plan, executed: true, report };
+        return { plan, executed: true, report };
+      },
+    );
+  } catch (err) {
+    if (err instanceof InstanceLockedError) {
+      throw new Error(
+        `Refusing to update "${instanceId}": ${err.message} ` +
+          'Wait for that operation to finish. --force cannot undo a live operation.',
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+}
+
+async function writeUpdateJournal(
+  deps: ActionDeps,
+  instanceId: string,
+  targetVersion: string,
+  operationId: string,
+  phase: 'paused' | 'replacing' | 'done',
+  backupId?: string,
+): Promise<void> {
+  const paths = instancePaths(instanceId, deps.root);
+  if (phase === 'done') {
+    try {
+      await quiesceJournalIo.remove(paths.quiesceJournalPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw err;
+    }
+    return;
+  }
+
+  let existing: UpdateJournal | null = null;
+  try {
+    const raw = await quiesceJournalIo.read(paths.quiesceJournalPath);
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && (parsed as { kind?: string }).kind === 'update') {
+      existing = parsed as UpdateJournal;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+  }
+
+  const probe = await probeMaintenance(deps, paths.dir);
+  const journal: UpdateJournal = {
+    kind: 'update',
+    phase,
+    enabledByUs: existing?.enabledByUs ?? probe === 'disabled',
+    targetVersion,
+    startedAt: existing?.startedAt ?? (deps.now?.() ?? new Date().toISOString()),
+    operationId,
+    ...(backupId ? { backupId } : existing?.backupId ? { backupId: existing.backupId } : {}),
+  };
+  await writeJsonAtomic(paths.quiesceJournalPath, journal);
 }
 
 // ---------------------------------------------------------------------------

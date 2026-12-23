@@ -154,6 +154,10 @@ describe('executeUpdate', () => {
   };
   const healthy: HealthReport = { instanceId: 'website1', overall: 'healthy', services: [], checkedAt: 'now' };
   const unhealthy: HealthReport = { instanceId: 'website1', overall: 'unhealthy', services: [], checkedAt: 'now' };
+  const pauseHooks = {
+    startWithoutFrontend: async () => undefined,
+    resumeServices: async () => undefined,
+  };
 
   it('runs backup -> snapshot -> pull -> up -> migrate -> health in order', async () => {
     const runner = new RecordingComposeRunner();
@@ -166,6 +170,7 @@ describe('executeUpdate', () => {
       runMigrations: async () => { order.push('migrate'); },
       checkHealth: async () => { order.push('health'); return healthy; },
       rollback: async () => { order.push('rollback'); },
+      ...pauseHooks,
     });
     expect(report.ok).toBe(true);
     expect(report.rolledBack).toBe(false);
@@ -187,11 +192,12 @@ describe('executeUpdate', () => {
       restorePlugins: async () => undefined,
       checkHealth: async () => healthy,
       rollback: async () => undefined,
+      ...pauseHooks,
       onStep: (step) => { seen.push(step.name); },
     });
     expect(report.ok).toBe(true);
     // The hook saw the milestones live, and the live sequence equals the report.
-    expect(seen).toEqual(['backup', 'snapshot', 'pull', 'apply-artifacts', 'up', 'migrate', 'plugins', 'health']);
+    expect(seen).toEqual(['backup', 'snapshot', 'pull', 'apply-artifacts', 'start-without-frontend', 'up', 'migrate', 'plugins', 'health']);
     expect(seen).toEqual(report.steps.map((s) => s.name));
   });
 
@@ -204,6 +210,7 @@ describe('executeUpdate', () => {
       runMigrations: async () => undefined,
       checkHealth: async () => healthy,
       rollback: async () => undefined,
+      ...pauseHooks,
       onStep: () => { throw new Error('journal write failed'); },
     });
     expect(report.ok).toBe(true);
@@ -223,6 +230,7 @@ describe('executeUpdate', () => {
       restorePlugins: async () => { okOrder.push('plugins'); },
       checkHealth: async () => { okOrder.push('health'); return healthy; },
       rollback: async () => { okOrder.push('rollback'); },
+      ...pauseHooks,
     });
     expect(okReport.ok).toBe(true);
     expect(okOrder).toEqual(['backup', 'snapshot', 'apply', 'migrate', 'plugins', 'health']);
@@ -238,6 +246,7 @@ describe('executeUpdate', () => {
       restorePlugins: async () => { throw new Error('composer rate limited'); },
       checkHealth: async () => healthy,
       rollback: async () => { rolledBack = true; },
+      ...pauseHooks,
     });
     expect(failReport.ok).toBe(false);
     expect(failReport.rolledBack).toBe(true);
@@ -255,6 +264,7 @@ describe('executeUpdate', () => {
       runMigrations: async () => undefined,
       checkHealth: async () => healthy,
       rollback: async () => undefined,
+      ...pauseHooks,
     });
     expect(report.ok).toBe(false);
     expect(report.rolledBack).toBe(false);
@@ -274,6 +284,7 @@ describe('executeUpdate', () => {
       runMigrations: async () => { order.push('migrate'); },
       checkHealth: async () => healthy,
       rollback: async (ctx) => { rollbackCtx = ctx; order.push('rollback'); },
+      ...pauseHooks,
     });
     expect(order).toEqual(['backup', 'snapshot', 'apply', 'rollback']);
     expect(report.ok).toBe(false);
@@ -293,6 +304,7 @@ describe('executeUpdate', () => {
       runMigrations: async () => undefined,
       checkHealth: async () => unhealthy,
       rollback: async ({ backupId }) => { rolledBackTo = backupId; },
+      ...pauseHooks,
     });
     expect(report.ok).toBe(false);
     expect(report.rolledBack).toBe(true);
@@ -314,6 +326,7 @@ describe('executeUpdate', () => {
       runMigrations: async () => { throw new Error('migration boom'); },
       checkHealth: async () => healthy,
       rollback: async (ctx) => { rollbackCtx = ctx; },
+      ...pauseHooks,
     });
     expect(report.ok).toBe(false);
     expect(report.rolledBack).toBe(true);
@@ -324,13 +337,14 @@ describe('executeUpdate', () => {
   it('enters maintenance + stops traffic producers before mutating, re-asserts after up, and exits only after health', async () => {
     const runner = new RecordingComposeRunner();
     const order: string[] = [];
-    let stopped: readonly string[] = [];
     const report = await executeUpdate(approved, okPlan(), {
       runner, instanceDir: '/tmp/website1',
       takeBackup: async () => { order.push('backup'); return { backupId: 'backup-1' }; },
       snapshot: async () => { order.push('snapshot'); },
       enterMaintenance: async () => { order.push('enter'); },
-      stopServices: async (names) => { stopped = names; order.push(`stop:${names.join(',')}`); },
+      stopServices: async (names) => { order.push(`stop:${names.join(',')}`); },
+      startWithoutFrontend: async () => { order.push('startWithoutFrontend'); },
+      resumeServices: async () => { order.push('resume'); },
       applyArtifacts: async () => { order.push('apply'); },
       runMigrations: async () => { order.push('migrate'); },
       checkHealth: async () => { order.push('health'); return healthy; },
@@ -338,10 +352,11 @@ describe('executeUpdate', () => {
       rollback: async () => { order.push('rollback'); },
     });
     expect(report.ok).toBe(true);
-    expect(stopped).toEqual(['frontend', 'worker', 'scheduler']);
-    // enter (old backend) -> stop -> apply -> enter (new backend) -> migrate -> health -> exit
+    // enter -> pause writers -> backup -> snapshot -> apply -> stop frontend ->
+    // startWithoutFrontend -> enter (new backend) -> migrate -> health -> exit
     expect(order).toEqual([
-      'backup', 'snapshot', 'enter', 'stop:frontend,worker,scheduler', 'apply', 'enter', 'migrate', 'health', 'exit',
+      'enter', 'stop:worker,scheduler', 'backup', 'snapshot', 'apply', 'stop:frontend',
+      'startWithoutFrontend', 'enter', 'migrate', 'health', 'exit',
     ]);
     expect(order.indexOf('exit')).toBeGreaterThan(order.indexOf('health'));
   });
@@ -354,6 +369,8 @@ describe('executeUpdate', () => {
       snapshot: async () => undefined,
       enterMaintenance: async () => { order.push('enter'); },
       stopServices: async () => { order.push('stop'); },
+      startWithoutFrontend: async () => { order.push('startWithoutFrontend'); },
+      resumeServices: async () => { order.push('resume'); },
       applyArtifacts: async () => { throw new Error('apply boom'); },
       runMigrations: async () => undefined,
       checkHealth: async () => healthy,
@@ -364,6 +381,145 @@ describe('executeUpdate', () => {
     expect(report.rolledBack).toBe(true);
     // maintenance is always cleared after rollback
     expect(order).toEqual(['enter', 'stop', 'rollback', 'exit']);
+  });
+
+  it('keeps the instance closed from backup to health', async () => {
+    const order: string[] = [];
+    const runner = {
+      run: async (_cwd: string, args: string[]) => {
+        order.push(args[0] ?? '');
+        return { stdout: '', stderr: '' };
+      },
+    };
+    const report = await executeUpdate(approved, okPlan(), {
+      runner,
+      instanceDir: '/tmp/website1',
+      enterMaintenance: async () => { order.push('enterMaintenance'); },
+      stopServices: async (names) => { order.push(names.includes('frontend') && names.length === 1 ? 'stop frontend' : 'stop'); },
+      takeBackup: async () => { order.push('backup'); return { backupId: 'backup-1' }; },
+      snapshot: async () => { order.push('snapshot'); },
+      applyArtifacts: async () => { order.push('apply'); },
+      startWithoutFrontend: async () => { order.push('startWithoutFrontend'); },
+      resumeServices: async () => { order.push('resumeServices'); },
+      runMigrations: async () => { order.push('migrate'); },
+      restorePlugins: async () => { order.push('plugins'); },
+      checkHealth: async () => { order.push('health'); return healthy; },
+      exitMaintenance: async () => { order.push('exitMaintenance'); },
+      rollback: async () => { order.push('rollback'); },
+    });
+    expect(report.ok).toBe(true);
+    expect(order).toEqual([
+      'enterMaintenance',
+      'stop',
+      'backup',
+      'snapshot',
+      'pull',
+      'apply',
+      'stop frontend',
+      'startWithoutFrontend',
+      'enterMaintenance',
+      'up',
+      'migrate',
+      'plugins',
+      'health',
+      'exitMaintenance',
+    ]);
+    const fromBackup = order.indexOf('backup');
+    const secondEnter = order.lastIndexOf('enterMaintenance');
+    expect(order.slice(fromBackup, secondEnter)).not.toContain('resumeServices');
+    expect(order.slice(fromBackup, secondEnter)).not.toContain('up');
+  });
+
+  it('opens again when the backup fails', async () => {
+    let resumed = 0;
+    let exited = 0;
+    const report = await executeUpdate(approved, okPlan(), {
+      runner: new RecordingComposeRunner(),
+      instanceDir: '/tmp/website1',
+      enterMaintenance: async () => undefined,
+      stopServices: async () => undefined,
+      takeBackup: async () => { throw new Error('dump failed'); },
+      snapshot: async () => undefined,
+      applyArtifacts: async () => undefined,
+      startWithoutFrontend: async () => undefined,
+      resumeServices: async () => { resumed += 1; },
+      runMigrations: async () => undefined,
+      checkHealth: async () => healthy,
+      exitMaintenance: async () => { exited += 1; },
+      rollback: async () => undefined,
+    });
+    expect(report.ok).toBe(false);
+    expect(resumed).toBe(1);
+    expect(exited).toBe(1);
+  });
+
+  it('marks the phases of an update', async () => {
+    const healthyRun = {
+      runner: new RecordingComposeRunner(),
+      instanceDir: '/tmp/website1',
+      enterMaintenance: async () => undefined,
+      stopServices: async () => undefined,
+      takeBackup: async () => ({ backupId: 'backup-1' }),
+      snapshot: async () => undefined,
+      applyArtifacts: async () => undefined,
+      startWithoutFrontend: async () => undefined,
+      resumeServices: async () => undefined,
+      runMigrations: async () => undefined,
+      restorePlugins: async () => undefined,
+      checkHealth: async () => healthy,
+      exitMaintenance: async () => undefined,
+      rollback: async () => undefined,
+    };
+
+    const good: string[] = [];
+    const goodReport = await executeUpdate(approved, okPlan(), {
+      ...healthyRun,
+      markPhase: async (phase, backupId) => {
+        good.push(backupId ? `${phase}:${backupId}` : phase);
+      },
+    });
+    expect(goodReport.ok).toBe(true);
+    expect(good).toEqual(['paused', 'paused:backup-1', 'replacing:backup-1', 'done']);
+
+    const backupFail: string[] = [];
+    const backupFailReport = await executeUpdate(approved, okPlan(), {
+      ...healthyRun,
+      takeBackup: async () => {
+        throw new Error('dump failed');
+      },
+      markPhase: async (phase, backupId) => {
+        backupFail.push(backupId ? `${phase}:${backupId}` : phase);
+      },
+    });
+    expect(backupFailReport.ok).toBe(false);
+    expect(backupFail).toEqual(['paused', 'done']);
+
+    const healthFail: string[] = [];
+    const healthFailReport = await executeUpdate(approved, okPlan(), {
+      ...healthyRun,
+      checkHealth: async () => unhealthy,
+      markPhase: async (phase, backupId) => {
+        healthFail.push(backupId ? `${phase}:${backupId}` : phase);
+      },
+    });
+    expect(healthFailReport.ok).toBe(false);
+    expect(healthFailReport.rolledBack).toBe(true);
+    expect(healthFail.at(-1)).toBe('done');
+
+    const rollbackFail: string[] = [];
+    const rollbackFailReport = await executeUpdate(approved, okPlan(), {
+      ...healthyRun,
+      checkHealth: async () => unhealthy,
+      rollback: async () => {
+        throw new Error('rollback boom');
+      },
+      markPhase: async (phase, backupId) => {
+        rollbackFail.push(backupId ? `${phase}:${backupId}` : phase);
+      },
+    });
+    expect(rollbackFailReport.ok).toBe(false);
+    expect(rollbackFailReport.rolledBack).toBe(false);
+    expect(rollbackFail).not.toContain('done');
   });
 
   it('resolves runtime images from the target core, falling back to current images', () => {
@@ -414,6 +570,7 @@ describe('executeUpdate', () => {
         runner: new RecordingComposeRunner(), instanceDir: '/tmp/x',
         takeBackup: async () => ({ backupId: 'b' }), snapshot: async () => undefined, applyArtifacts: async () => undefined,
         runMigrations: async () => undefined, checkHealth: async () => healthy, rollback: async () => undefined,
+        ...pauseHooks,
       }),
     ).rejects.toThrow(/blocked/i);
   });

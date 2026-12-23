@@ -176,8 +176,9 @@ tpfwb-manager instance update rehearsal1 --channel test --version 0.1.1
 tpfwb-manager instance health rehearsal1
 ```
 
-The manager takes a **backup first**, re-pins the `0.1.1` digests in `lock.json`,
-runs migrations, and health-checks; on any failure it **rolls back**. The MySQL
+The manager puts the site in **maintenance**, takes a **backup** while nothing
+can write, re-pins the `0.1.1` digests in `lock.json`,
+runs migrations, health-checks, and opens the site again; on any failure it **rolls back**. The MySQL
 data volume is never torn down. Confirm the reported version moved to `0.1.1`.
 Full flag reference: [update.md](update.md).
 

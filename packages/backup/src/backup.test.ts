@@ -2,9 +2,31 @@
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
 import type { BackupManifest } from '@tpfwb/manager-schemas';
-import { buildBackupManifest, makeBackupId, nextBackupSeq, verifyBackupIntegrity } from './manifest.js';
+import {
+  BACKUP_AREA_FILES,
+  REQUIRED_BACKUP_AREAS,
+  buildBackupManifest,
+  filesForBackupArea,
+  makeBackupId,
+  nextBackupSeq,
+  verifyBackupIntegrity,
+  volumeArchiveName,
+} from './manifest.js';
 import { planRestore, validateBackupForRestore, type RestoreRequest } from './restore.js';
 import { planClone } from './clone.js';
+
+/** Every file a complete backup holds (one entry per `BACKUP_AREA_FILES` file). */
+const COMPLETE_FILES = [
+  'database.sql',
+  'tpfwb.instance.json',
+  'tpfwb.lock.json',
+  'form_files.tgz',
+  'assets.tgz',
+  'plugin_artifacts.tgz',
+  'plugin_artifacts_public.tgz',
+].map((p) => ({ path: p, sha256: 'abc', bytes: 100 }));
+const hashesOf = (files: { path: string; sha256: string }[]): Record<string, string> =>
+  Object.fromEntries(files.map((f) => [f.path, f.sha256]));
 
 const baseManifest: BackupManifest = buildBackupManifest({
   instanceId: 'website1',
@@ -13,7 +35,7 @@ const baseManifest: BackupManifest = buildBackupManifest({
   plugins: [{ id: 'survey-js', version: '1.3.0' }],
   origin: 'manual',
   includedAreas: ['database', 'uploads', 'plugin_artifacts', 'manifest', 'lock'],
-  files: [{ path: 'db.sql.gz', sha256: 'abc', bytes: 100 }],
+  files: COMPLETE_FILES,
   createdAt: '2026-06-05T10:00:00Z',
 });
 
@@ -23,8 +45,8 @@ describe('backup manifest', () => {
   });
 
   it('verifies integrity and detects mismatches', () => {
-    expect(verifyBackupIntegrity(baseManifest, { 'db.sql.gz': 'abc' }).ok).toBe(true);
-    const bad = verifyBackupIntegrity(baseManifest, { 'db.sql.gz': 'zzz' });
+    expect(verifyBackupIntegrity(baseManifest, hashesOf(COMPLETE_FILES)).ok).toBe(true);
+    const bad = verifyBackupIntegrity(baseManifest, { ...hashesOf(COMPLETE_FILES), 'database.sql': 'zzz' });
     expect(bad.ok).toBe(false);
     expect(bad.errors[0]).toMatch(/mismatch/i);
   });
@@ -118,6 +140,89 @@ describe('validateBackupForRestore', () => {
     expect(r.ok).toBe(false);
     expect(r.errors.join(' ')).toMatch(/required data area/);
   });
+
+  describe('every area carries its files (regression: restore used to accept a backup without upload archives)', () => {
+    const req: RestoreRequest = { targetInstanceId: 'website1', backupId: baseManifest.backupId, mode: 'same_instance' };
+    const withoutFiles = (...names: string[]): BackupManifest => ({
+      ...baseManifest,
+      files: COMPLETE_FILES.filter((f) => !names.includes(f.path)),
+    });
+
+    it('accepts a complete backup, including the on-disk checksums', () => {
+      const r = validateBackupForRestore(req, baseManifest, [...REQUIRED_BACKUP_AREAS], hashesOf(COMPLETE_FILES));
+      expect(r.errors).toEqual([]);
+      expect(r.ok).toBe(true);
+    });
+
+    it('refuses an area name that promises archives the backup does not hold', () => {
+      const r = validateBackupForRestore(req, withoutFiles('form_files.tgz', 'assets.tgz'), [...REQUIRED_BACKUP_AREAS]);
+      expect(r.ok).toBe(false);
+      expect(r.errors).toEqual([
+        'Backup area "uploads" is incomplete: form_files.tgz is not part of the backup.',
+        'Backup area "uploads" is incomplete: assets.tgz is not part of the backup.',
+      ]);
+    });
+
+    it('treats the old single uploads.tgz layout like any other incomplete backup (no legacy branch)', () => {
+      const oldLayout: BackupManifest = {
+        ...baseManifest,
+        files: [
+          ...COMPLETE_FILES.filter((f) => !['form_files.tgz', 'assets.tgz'].includes(f.path)),
+          { path: 'uploads.tgz', sha256: 'abc', bytes: 100 },
+        ],
+      };
+      const r = validateBackupForRestore(req, oldLayout, [...REQUIRED_BACKUP_AREAS]);
+      expect(r.ok).toBe(false);
+      expect(r.errors.join(' ')).toMatch(/form_files\.tgz is not part of the backup/);
+      expect(r.errors.join(' ')).not.toMatch(/legacy|old format|uploads\.tgz/i);
+    });
+
+    it('names the missing plugin archive, database dump and snapshots too', () => {
+      const r = validateBackupForRestore(
+        req,
+        withoutFiles('plugin_artifacts_public.tgz', 'database.sql', 'tpfwb.lock.json'),
+        [...REQUIRED_BACKUP_AREAS],
+      );
+      expect(r.errors).toEqual([
+        'Backup area "database" is incomplete: database.sql is not part of the backup.',
+        'Backup area "plugin_artifacts" is incomplete: plugin_artifacts_public.tgz is not part of the backup.',
+        'Backup area "lock" is incomplete: tpfwb.lock.json is not part of the backup.',
+      ]);
+    });
+
+    it('also checks an area the backup claims but the caller did not require', () => {
+      const r = validateBackupForRestore(req, withoutFiles('assets.tgz'), ['database']);
+      expect(r.errors).toEqual(['Backup area "uploads" is incomplete: assets.tgz is not part of the backup.']);
+    });
+
+    it('still reports a listed file that is missing on disk (integrity check)', () => {
+      const hashes = hashesOf(COMPLETE_FILES.filter((f) => f.path !== 'assets.tgz'));
+      const r = validateBackupForRestore(req, baseManifest, [...REQUIRED_BACKUP_AREAS], hashes);
+      expect(r.ok).toBe(false);
+      expect(r.errors).toEqual(['Missing file for integrity check: assets.tgz']);
+    });
+  });
+});
+
+describe('BACKUP_AREA_FILES', () => {
+  it('derives the volume archives from the volume names (<volume>.tgz)', () => {
+    expect(volumeArchiveName('form_files')).toBe('form_files.tgz');
+    expect(BACKUP_AREA_FILES.uploads).toEqual(['form_files.tgz', 'assets.tgz']);
+    expect(BACKUP_AREA_FILES.plugin_artifacts).toEqual(['plugin_artifacts.tgz', 'plugin_artifacts_public.tgz']);
+  });
+
+  it('lists a file set for every required area and nothing for unknown names', () => {
+    for (const area of REQUIRED_BACKUP_AREAS) expect(filesForBackupArea(area).length).toBeGreaterThan(0);
+    expect(filesForBackupArea('something-else')).toEqual([]);
+    // Names that exist on every object must not leak through the lookup.
+    expect(filesForBackupArea('constructor')).toEqual([]);
+    expect(filesForBackupArea('__proto__')).toEqual([]);
+  });
+
+  it('covers exactly the files a complete backup is made of', () => {
+    const all = REQUIRED_BACKUP_AREAS.flatMap((a) => [...filesForBackupArea(a)]).sort();
+    expect(all).toEqual(COMPLETE_FILES.map((f) => f.path).sort());
+  });
 });
 
 describe('planRestore', () => {
@@ -127,7 +232,15 @@ describe('planRestore', () => {
       baseManifest,
     );
     expect(plan.preserveSecrets).toBe(true);
-    expect(plan.preservedDuringStop).toContain('mysql_data');
+    // Every data volume survives the stop, including plugin_artifacts_public
+    // (the old hand-written list forgot it).
+    expect(plan.preservedDuringStop).toEqual([
+      'mysql_data',
+      'plugin_artifacts',
+      'plugin_artifacts_public',
+      'form_files',
+      'assets',
+    ]);
     expect(plan.forbiddenCommands.join(' ')).toContain('down -v');
   });
 

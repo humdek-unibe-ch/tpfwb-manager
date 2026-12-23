@@ -35,6 +35,35 @@ describe('BackupManager origin badges', () => {
   });
 });
 
+describe('Create backup', () => {
+  it('asks for a maintenance backup by default', async () => {
+    const user = userEvent.setup();
+    const client = makeFakeClient();
+    const createSpy = vi.spyOn(client, 'createBackup');
+    render(<BackupManager client={client} instanceId="clinic-a" busy={false} onStarted={() => {}} />);
+
+    expect(screen.queryByText('Online backup')).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Create backup' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith('clinic-a', { mode: 'maintenance' });
+  });
+
+  it('asks for an online backup when the box is ticked and warns about the trade-off', async () => {
+    const user = userEvent.setup();
+    const client = makeFakeClient();
+    const createSpy = vi.spyOn(client, 'createBackup');
+    render(<BackupManager client={client} instanceId="clinic-a" busy={false} onStarted={() => {}} />);
+
+    await user.click(await screen.findByLabelText('Online (no downtime)'));
+    expect(screen.getByText('Online backup')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Create backup' }));
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith('clinic-a', { mode: 'online' });
+  });
+});
+
 describe('Scheduled backups card', () => {
   it('mirrors the server schedule state: policy, last/next run and footprint', async () => {
     const client = makeFakeClient({

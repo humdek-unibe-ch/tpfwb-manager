@@ -86,7 +86,7 @@ export class CmsOperationsPoller {
       work = await this.instances.peekPendingCmsWork(instanceId);
       this.lastError.delete(instanceId);
     } catch (err) {
-      // Backend down / token missing / legacy instance: log each distinct
+      // Backend down or token missing: log each distinct
       // problem once instead of every 15s, and keep polling the others.
       this.logOnce(instanceId, `CMS poll for ${instanceId} failed: ${err instanceof Error ? err.message : String(err)}`);
       return;

@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- A new instance no longer gets an empty plugins folder (F73)
+- MySQL starts without --log-bin-trust-function-creators: no migration creates a stored routine (F771)
+- Backups of an active instance use maintenance mode and pause worker and scheduler, or stop backend, worker and scheduler when the backend does not answer; `--online` and the web **Online** option take an online backup; scheduled backups stay online
+- A leftover `quiesce.json` from a crashed backup or a paused update is undone by the next backup or `instance repair`, never while a live operation holds the lock (`--force` included)
+- Restore refuses a backup that is missing any file of a required area, before anything is stopped
+- A core update keeps the site closed from its backup to the health check; an update cut off before the new version is in place reopens on the next backup or repair; one cut off afterwards stays closed until the named backup is restored
+- `SCHEDULED_JOBS_CONCURRENCY` is refused unless it is a whole number from 1 to 32
+- Production instance compose sends HSTS (`stsSeconds=31536000`) without `includeSubDomains`
+- Instance `.env` writes the per-address sign-in limits `AUTH_IP_MAX_ATTEMPTS`, `AUTH_IP_WINDOW`, `AUTH_RECOVERY_IP_MAX_REQUESTS` and `AUTH_RECOVERY_IP_WINDOW`, and the registration limits `AUTH_REGISTER_*` and `AUTH_REGISTER_IP_*`
+- Node 26 in CI, Docker image and `engines` (D294)
+- Update one-liner uses `http_get_last_response_headers()` instead of the PHP 8.5-deprecated `$http_response_header` (F679)
+- Instance `.env` writes `SCHEDULED_JOBS_LIMIT=50` and `CACHE_PREFIX_SEED=<instance id>`; both are manager-owned and ignore operator overrides (D316, F368)
+- Instance `.env` writes `SYMFONY_TRUSTED_PROXIES` to the private ranges, so the per-address sign-in limit sees the visitor behind the BFF (F523); operators can override the value
+
 ## 0.1.0 - 2026-12-12
 
 First version as TPF Workbench (`tpfwb-manager` / `@tpfwb/manager`). The entries of the earlier versions follow below, under "Before TPF Workbench".

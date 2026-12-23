@@ -6,7 +6,7 @@
   "license": "MPL-2.0",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": ">=26"
   },
   "workspaces": [
     "packages/*",
@@ -45,7 +45,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.18.0",
-    "@types/node": "^22.10.0",
+    "@types/node": "^26.6.12",
     "@types/semver": "^7.5.8",
     "@vitejs/plugin-react": "^6.0.3",
     "@vitest/coverage-v8": "^4.1.9",

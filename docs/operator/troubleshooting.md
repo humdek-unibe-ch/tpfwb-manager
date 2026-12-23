@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-12-14 (rebrand close-out: old short names renamed, D296); 2026-06-16 (scheduler row: 2026-11-28)
-Source of truth: `apps/cli/src/actions.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
+Last verified: 2026-12-23
+Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/app-actions/src/actions/update.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
 
 Symptom-first triage. Start with the two diagnostics that cover most cases, then
 jump to the matching section. For a plugin-broke-the-CMS situation go straight to
@@ -35,7 +35,6 @@ docker compose -f <root>/instances/website1/compose.yaml logs --tail=200 backend
 | `mkdir /data/caddy/pki: permission denied` (backend/frontend) | Old image booted as non-root without writable `/data` `/config` | Update to a current image (`tpfwb-manager instance update`); the backend image pre-creates these as `www-data`. |
 | `Unable to read the "/app/.env" environment file` (backend/worker/scheduler, install stops at `wait_db`) | Core images up to 0.1.2 bake no `/app/.env`, which Symfony requires on every boot | Fixed in manager >= 1.0.10: the instance compose bind-mounts the instance `.env` at `/app/.env`. Update the manager image and reinstall/re-run the install — it resumes where it stopped. |
 | `SQLSTATE[HY000] [1045] Access denied for user 'tpfwb'@...` (install stops at `wait_db`) | The instance's `mysql_data` volume was initialised by an **earlier** install attempt with different generated secrets (MySQL only applies `MYSQL_USER`/`MYSQL_PASSWORD` the first time an empty volume initialises). Typical with a manager < 1.0.10 that regenerated secrets on retry, or after deleting the instance folder while keeping its volumes. | Retrying can never succeed; the manager (>= 1.0.11) detects this and stops after a few attempts with this remediation: remove the instance **including volumes** and reinstall — `tpfwb-manager instance remove <id> --mode full_delete --delete-volumes --confirm "delete <id>"` — or restore the original `secrets/secrets.env` if you still have it. Manager >= 1.0.10 reuses on-disk secrets on retry, so fresh installs no longer get into this state. |
-| `1419 ... SUPER privilege and binary logging is enabled` during migrate | MySQL won't let the app user create stored routines | Current installs start MySQL with `--log-bin-trust-function-creators=1`; update the instance so its compose includes it, then re-run provisioning/migrate. |
 | `table already exists` / `1050` on first boot | The worker created `messenger_messages` before migrations (fresh-provision race) | Harmless on current builds (idempotent create); re-run `instance install --provision` or the migrate step. |
 | `mysql` unhealthy / connection refused | DB still starting, or volume problem | Wait for the healthcheck; check `logs mysql`; ensure the `mysql_data` volume exists. |
 | backend up but `health` degraded | A dependency (Redis/Mercure/mailer) is down or not configured | See [Health reports a degraded component](#health-reports-a-degraded-component). |
@@ -142,6 +141,8 @@ Backups, images, logs, and volumes accumulate. `tpfwb-manager doctor` flags low 
   `--accept-migration-risk` *after* a verified backup.
 - **Failed during apply:** it **rolls back automatically** and keeps the previous
   version running. Re-run the dry-run to see why, fix the cause, retry.
+- **The manager died during an update:** see
+  [the manager died during an update](#the-manager-died-during-an-update-and-the-site-is-still-closed).
 - **MySQL major-version upgrade required:** approve the one-way upgrade with
   `--approve-mysql-major` only after a verified backup. Detail:
   [update](update.md).
@@ -154,11 +155,15 @@ Backups, images, logs, and volumes accumulate. `tpfwb-manager doctor` flags low 
 ## The site returns 503 (maintenance) and won't clear
 
 Maintenance mode makes normal `/cms-api` traffic return a clean 503 (the manager
-sets it around updates; the readiness probe, auth, the manager loop, and
-`admin.system.*` stay reachable).
+sets it around updates and around manual, pre-update and pre-restore backups; the
+readiness probe, auth, the manager loop, and `admin.system.*` stay reachable).
 
-- If an update is mid-flight, let it finish (or it rolls back and clears
-  maintenance).
+- If an update or a backup is mid-flight, let it finish (an update rolls back and
+  clears maintenance; a backup switches it off when it ends, also when it fails).
+- If an update stopped **after** the new version was put in place, the site
+  stays closed on purpose. Do not switch maintenance off by hand: restore the
+  named backup (see
+  [the manager died during an update](#the-manager-died-during-an-update-and-the-site-is-still-closed)).
 - If it's stuck on, clear it from the CMS admin **`/admin/system`** screen, or in
   the backend container:
 
@@ -167,8 +172,71 @@ docker compose -f <root>/instances/website1/compose.yaml \
   exec backend php bin/console tpfwb:maintenance --disable
 ```
 
-- If `TPFWB_MAINTENANCE_MODE` is set in the instance `.env`, the env switch
-  wins — clear it there and restart the backend.
+- Maintenance is the lock file `var/maintenance_mode.lock` (created at run time)
+  in the backend container; there is no env switch.
+  `docker compose exec backend php bin/console tpfwb:maintenance --format=json`
+  shows the state; `tpfwb:maintenance --disable` ends it.
+
+## A backup says the instance could not be fully resumed
+
+A maintenance backup quiets the instance while it runs (maintenance mode plus a
+pause of worker and scheduler; when the backend does not answer, backend, worker
+and scheduler are stopped instead) and undoes that at the end, also when the
+backup fails. If an undo step fails, the command fails and lists each problem
+with the command that fixes it. When the message starts with `Backup <id> was
+written and is complete`, the backup itself is fine and can be restored; the
+instance is what needs attention. If it starts with another error (for example a
+full disk), the backup was not written: fix that and run it again.
+
+## The manager died during a backup and the site is still down
+
+Before a maintenance backup pauses anything it writes
+`<root>/instances/<id>/quiesce.json` describing what it is about to do. A clean
+finish removes that file. If the manager process dies in between, the next
+`tpfwb-manager instance backup <id>` (or `tpfwb-manager instance repair <id>`) reads
+the journal and undoes it — but only after it holds exclusive ownership of the
+instance (the same per-instance lock the web UI uses). It turns maintenance off
+and starts worker/scheduler, or starts backend/worker/scheduler when the stop
+path was used. The manual commands in the table below stay valid if you prefer
+to fix it by hand. If backup or repair refuses because another live operation
+holds the instance, wait for that operation to finish; `--force` cannot resume
+writers belonging to a live owner. A leftover lock from a crashed manager whose
+process is gone is stolen automatically.
+
+| Message | What it means | Fix |
+| --- | --- | --- |
+| `Maintenance mode could not be switched off` | The site still shows the maintenance page. | `docker compose -f <root>/instances/<id>/compose.yaml exec backend php bin/console tpfwb:maintenance --disable`, or switch it off in the CMS at `/admin/system`. |
+| `Worker & scheduler could not be started again` | Background jobs and scheduled tasks are paused. | `docker compose -f <root>/instances/<id>/compose.yaml start worker scheduler` |
+| `Backend, worker & scheduler could not be started again` | The instance is down. | `docker compose -f <root>/instances/<id>/compose.yaml start backend worker scheduler`, then `tpfwb-manager instance health <id>`. |
+| `The instance did not report healthy within 60 s` | The services were started but do not answer yet. | `tpfwb-manager instance health <id>`; check again in a minute. |
+
+`Cannot take a maintenance backup … the instance is disabled` means its
+containers are stopped: enable it first (`tpfwb-manager instance enable <id>`).
+`… its status is unknown` means the server inventory is unreadable or does not
+list the instance: run `tpfwb-manager instance repair <id>`, or take an online
+backup (`tpfwb-manager instance backup <id> --online`) if you are sure it is running.
+
+## The manager died during an update and the site is still closed
+
+A core update writes the same `quiesce.json` while the site is closed. The file
+records the phase:
+
+- **`paused`** — nothing of the new version is in place yet. The next
+  `tpfwb-manager instance backup <id>` or `tpfwb-manager instance repair <id>`
+  opens the site again and prints
+  `Undid an update to <version> that stopped before anything was changed.`
+- **`replacing`** — the new version is in place and the database may be half
+  changed. Backup, repair and a new update refuse and name the backup to
+  restore. Nothing is started. Restore that backup:
+
+```bash
+tpfwb-manager instance restore <id> <backupId> --apply
+```
+
+The restore switches maintenance off after the stack is up again and removes
+the journal. The web UI restore of that instance skips the usual pre-restore
+backup, because the update already made the named backup and the site was
+closed since.
 
 ## CMS admin shows safe mode / plugins missing
 
@@ -179,8 +247,10 @@ recovery switch for a bad plugin.
 tpfwb-manager instance safe-mode disable website1   # re-enable plugins once healthy
 ```
 
-If `TPFWB_DISABLE_PLUGINS` is set in `.env`, that env switch forces safe mode
-on regardless — clear it there. Detail: [safe mode & recovery](safe-mode-and-recovery.md).
+Plugin safe mode is the lock file `var/plugin_safe_mode.lock` (created at run
+time); there is no env switch.
+`docker compose exec backend php bin/console tpfwb:safe-mode --disable` ends it.
+Detail: [safe mode & recovery](safe-mode-and-recovery.md).
 
 ## "Could not check advisories" in the CMS
 
@@ -201,8 +271,8 @@ Components reported `not_configured` are optional and not failures.
 | cache / redis | Check the `redis` container; confirm the instance points at it. The "Memory overcommit must be enabled" line is a host warning, not a failure — see [Redis logs "Memory overcommit must be enabled"](#redis-logs-memory-overcommit-must-be-enabled). |
 | mercure | Realtime hub; `not_configured` is fine if you don't use realtime. |
 | worker (messenger) | Check the `worker` container logs; it consumes `plugin_ops`. |
-| scheduler | Check the `scheduler` container logs. A current scheduler starts with `tpfwb-scheduler: due-job loop every 60s (limit=50, concurrency=4, …)`: it runs due jobs every `SCHEDULED_JOBS_TICK_SECONDS` seconds, starts a job that is due at once within about two seconds, and runs up to `SCHEDULED_JOBS_CONCURRENCY` jobs together (both are in the instance environment). No such line means an older loop that runs jobs one after the other and ignores `SCHEDULED_JOBS_CONCURRENCY`; the manager replaces it with the next core update or change of address (saving the environment alone does not rewrite `compose.yaml`). |
-| mailer | `not_configured` means no SMTP; configure it to send mail — see [Sending email / Mailpit](#sending-email-mailpit-vs-a-real-smtp-relay). |
+| scheduler | Check the `scheduler` container logs. A current scheduler starts with `tpfwb-scheduler: due-job loop every 60s (limit=50, concurrency=4, …)`: it runs due jobs every `SCHEDULED_JOBS_TICK_SECONDS` seconds, starts a job that is due at once within about two seconds, runs up to `SCHEDULED_JOBS_CONCURRENCY` jobs together, and takes at most `SCHEDULED_JOBS_LIMIT` jobs per run (these names are in the instance environment; the limit defaults to `50` and is manager-owned). `CACHE_PREFIX_SEED` in the same file is the instance id, the Redis cache prefix. No such line means an older loop that runs jobs one after the other and ignores `SCHEDULED_JOBS_CONCURRENCY`; the manager replaces it with the next core update or change of address (saving the environment alone does not rewrite `compose.yaml`). |
+| mailer | `not_configured` means no SMTP; configure it to send mail — see [Sending email / Mailpit](#sending-email--mailpit-vs-a-real-smtp-relay). |
 
 ## Sending email / Mailpit vs a real SMTP relay
 

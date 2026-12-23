@@ -1,8 +1,41 @@
 // SPDX-FileCopyrightText: 2026 Humdek, University of Bern
 // SPDX-License-Identifier: MPL-2.0
-import type { BackupManifest, BackupOrigin, InstalledPlugin } from '@tpfwb/manager-schemas';
+import {
+  PLUGIN_ARTIFACT_VOLUMES,
+  UPLOAD_VOLUMES,
+  type BackupManifest,
+  type BackupOrigin,
+  type InstalledPlugin,
+} from '@tpfwb/manager-schemas';
 
 export const REQUIRED_BACKUP_AREAS = ['database', 'uploads', 'plugin_artifacts', 'manifest', 'lock'] as const;
+
+export type BackupArea = (typeof REQUIRED_BACKUP_AREAS)[number];
+
+/** File name of one data volume's archive inside a backup directory. */
+export function volumeArchiveName(volume: string): string {
+  return `${volume}.tgz`;
+}
+
+/**
+ * The files every backup of an area must contain. The backup writer and the
+ * restore validator read the same table, so an area name in `includedAreas`
+ * can never again promise files the backup does not hold. The volume areas
+ * derive their archives from the shared volume lists (see `@tpfwb/manager-schemas`
+ * data-volumes.ts for how area, volume and clone-flag names relate).
+ */
+export const BACKUP_AREA_FILES: Readonly<Record<BackupArea, readonly string[]>> = {
+  database: ['database.sql'],
+  uploads: UPLOAD_VOLUMES.map(volumeArchiveName),
+  plugin_artifacts: PLUGIN_ARTIFACT_VOLUMES.map(volumeArchiveName),
+  manifest: ['tpfwb.instance.json'],
+  lock: ['tpfwb.lock.json'],
+};
+
+/** Files the named area must contain; `[]` for a name outside {@link BACKUP_AREA_FILES}. */
+export function filesForBackupArea(area: string): readonly string[] {
+  return Object.hasOwn(BACKUP_AREA_FILES, area) ? BACKUP_AREA_FILES[area as BackupArea] : [];
+}
 
 export interface BackupInput {
   instanceId: string;

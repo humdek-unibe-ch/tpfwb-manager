@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Humdek, University of Bern
 // SPDX-License-Identifier: MPL-2.0
 import { describe, expect, it } from 'vitest';
-import type { InstanceImages } from '@tpfwb/manager-schemas';
+import { DATA_VOLUMES, type InstanceImages } from '@tpfwb/manager-schemas';
 import {
   buildInstanceCompose,
   composeProjectName,
@@ -72,13 +72,8 @@ describe('buildInstanceCompose (production)', () => {
     expect(volumes.mysql_data!.name).toBe('tpfwb_website1_mysql_data');
   });
 
-  it('trusts function creators so the baseline migration can install routines as the app user', () => {
-    // Regression: without this flag MySQL 8.x (binary logging on by default)
-    // rejects the baseline's CREATE FUNCTION/PROCEDURE statements for the
-    // non-root app user with error 1419, breaking the install migration.
-    expect((svc(doc, 'mysql').command as string[]).join(' ')).toContain(
-      '--log-bin-trust-function-creators=1',
-    );
+  it('starts MySQL without extra options: no migration creates a stored routine (F771)', () => {
+    expect(svc(doc, 'mysql').command).toBeUndefined();
   });
 
   it('configures log rotation for every long-running service', () => {
@@ -171,6 +166,13 @@ describe('buildInstanceCompose (production)', () => {
     expect(volumes.assets!.name).toBe('tpfwb_website1_assets');
   });
 
+  it('declares exactly the volumes backup, restore, clone and remove know about (DATA_VOLUMES)', () => {
+    // Those four actions loop over DATA_VOLUMES. A volume declared here but missing
+    // from that list would be left out of every backup and every removal — silent
+    // data loss — and the other way round they would act on a volume that is not there.
+    expect(Object.keys(doc.volumes as object).sort()).toEqual([...DATA_VOLUMES].sort());
+  });
+
   it('hands the data volumes to www-data before any Symfony service starts', () => {
     // Regression: the engine creates named volumes root-owned, but PHP runs as
     // www-data (uid 33) — the first in-CMS plugin install died with
@@ -236,6 +238,23 @@ describe('buildInstanceCompose (production)', () => {
   it('emits routing labels for the production domain', () => {
     const labels = svc(doc, 'frontend').labels as string[];
     expect(labels.join(' ')).toContain('Host(`website1.example.ch`)');
+  });
+
+  it('adds HSTS in production only', () => {
+    const prodLabels = (svc(doc, 'frontend').labels as string[]) ?? [];
+    expect(prodLabels).toContain('traefik.http.middlewares.website1-hsts.headers.stsSeconds=31536000');
+    expect(prodLabels).toContain('traefik.http.routers.website1.middlewares=website1-hsts');
+    expect(prodLabels.join(' ')).not.toContain('includeSubDomains');
+
+    const localDoc = buildInstanceCompose({
+      instanceId: 'localtest',
+      mode: 'local',
+      localPort: 8081,
+      images,
+    });
+    const localLabels = (svc(localDoc, 'frontend').labels as string[] | undefined) ?? [];
+    expect(localLabels).not.toContain('traefik.http.middlewares.localtest-hsts.headers.stsSeconds=31536000');
+    expect(localLabels.join(' ')).not.toContain('hsts');
   });
 
   it('passes the aggregated safety guard', () => {

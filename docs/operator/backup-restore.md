@@ -3,18 +3,20 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0+`)
-Last verified: 2026-12-12
-Source of truth: `apps/cli/src/bin.ts`, `packages/backup/src`
+Last verified: 2026-12-22
+Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/backup/src`
 
 Backups are **checksummed** and cover every required area. Restores are
 **validated** against the backup's integrity manifest before anything is written,
 and the **secret policy** is explicit (same-instance restores keep secrets;
 clone-style restores get fresh secrets).
 
-Both actions are also available in the persistent web UI, where a restore
-always takes an automatic pre-restore backup first — see
-[GUI instance management](gui-instance-management.md). For **automatic nightly
-backups with GFS retention**, see
+Both actions are also available in the persistent web UI. A restore from the
+web UI takes an automatic pre-restore backup first, except when the site is
+still closed after an update that stopped in the middle of replacing the
+version: that update already made the backup, and a new backup would refuse.
+See [GUI instance management](gui-instance-management.md). For **automatic
+nightly backups with GFS retention**, see
 [Scheduled backups and retention](scheduled-backups.md).
 
 ## Create a backup
@@ -22,11 +24,19 @@ backups with GFS retention**, see
 ```bash
 tpfwb-manager instance backup website1
 # Backup backup-20260608-website1-001 -> /opt/tpfwb/instances/website1/backups/backup-20260608-website1-001
-# Areas: database, uploads, plugin-artifacts, secrets, config  Files: N
+# Mode: maintenance  Areas: database, uploads, plugin_artifacts, manifest, lock  Files: N
+
+tpfwb-manager instance backup website1 --online      # no downtime, see below
 ```
 
 Several backups on the same day get distinct sequence numbers automatically
 (`…-001`, `…-002`, …); pass `--seq <n>` only to force a specific one.
+
+The command refuses while an operation (update, restore, plugin job) is running
+on the **same** instance, because the backup would overlap with it. Wait for the
+operation to finish. If the listed entry is stale (a crashed manager left it
+behind), run the backup again with `--force`. `--force` never overrides a live
+instance lock.
 
 Each backup writes a manifest with per-file SHA-256 checksums, the list of
 included areas, and its required **origin** — `manual` (CLI/GUI), `scheduled`
@@ -46,13 +56,32 @@ The **uploads** area is the instance's private files: form uploads
 admin assets (`<project>_assets`, `/app/var/assets`). Plugin artifacts and the
 database dump are archived next to them.
 
-Manual, pre-update and pre-restore backups of an **active** instance stop
-`backend`, `worker` and `scheduler` while the database is dumped and the
-volumes are archived, then start them again (also when the backup fails). The
-site is unavailable for that short time, and the backup is consistent: no
-database row without its file. Scheduled nightly backups run **online** with no
-downtime; an upload or delete during that backup can leave the dump and the
-archives slightly apart.
+A backup is written in one of two **modes**; the manifest records which one.
+
+| Mode | When | What happens | Consistent? |
+| --- | --- | --- | --- |
+| `maintenance` | Default for manual, pre-update and pre-restore backups | The site is put in maintenance mode (visitors get the maintenance page, normal API requests get a 503; health, login and system management stay reachable) and `worker` and `scheduler` pause while the database is dumped and the volumes are archived. Everything is undone afterwards, also when the backup fails. The backend and frontend keep running. | Yes: no database row without its file |
+| `online` | Scheduled nightly backups, and `--online` (CLI) or **Online (no downtime)** (web console) | Nothing is paused. | No: an upload or delete during the backup can leave the dump and the archives slightly apart |
+
+If the backend does not answer (a broken instance still has to be backed up
+before a repair or restore), the manager stops `backend`, `worker` and
+`scheduler` for the backup instead, starts them again, and waits up to 60 s
+until the instance is healthy. If maintenance mode was already on, it stays on.
+
+A `maintenance` backup is refused, and nothing is created, when the instance is
+**disabled**, removed, or its status cannot be read: nothing is known to be
+running that could be quieted. Enable the instance first; if only the status
+cannot be read and you are sure it is running, use `--online`. A backup is also
+refused on a host that cannot archive Docker volumes, because it would silently
+miss the uploads.
+
+If the instance cannot be resumed after the backup, the command fails with the
+reason and the command that fixes it, and says whether the backup itself was
+written. See
+[Troubleshooting](troubleshooting.md#a-backup-says-the-instance-could-not-be-fully-resumed).
+
+A core update keeps the writers paused from its backup until the update ends;
+see [update](update.md).
 
 ## Inspect / validate a restore (no changes)
 
@@ -63,14 +92,20 @@ the **plan**; nothing is materialised until you pass `--apply`.
 tpfwb-manager instance restore website1 backup-20260608-website1-001
 ```
 
-If validation fails (checksum mismatch, missing area, unknown backup id) the
-command prints the errors and exits non-zero — no changes are made.
+If validation fails (checksum mismatch, missing area, a file missing from an
+area, unknown backup id) the command prints the errors and exits non-zero — no
+changes are made. Every area has a fixed list of files (`uploads` is
+`form_files.tgz` and `assets.tgz`; `plugin_artifacts` is `plugin_artifacts.tgz`
+and `plugin_artifacts_public.tgz`), and a backup that does not list all of them
+is refused before the stack is stopped.
 
 ## Apply a restore
 
 ### Same instance (default)
 
-Restores in place. Existing secrets are **preserved**:
+Restores in place. Existing secrets are **preserved**. If an update stopped
+after the new version was put in place, this restore opens the site again and
+removes the leftover journal (see [update](update.md)):
 
 ```bash
 tpfwb-manager instance restore website1 backup-20260608-website1-001 --apply

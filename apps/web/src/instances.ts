@@ -130,6 +130,16 @@ export interface MobilePreviewUpdateInstanceRequest {
   channel?: string;
 }
 
+export interface BackupInstanceRequest {
+  /**
+   * `maintenance` (default): the site shows the maintenance page and worker +
+   * scheduler pause while the backup runs, so files and database match.
+   * `online`: no downtime, but an upload during the backup can leave them
+   * slightly apart.
+   */
+  mode?: 'maintenance' | 'online';
+}
+
 export interface RestoreInstanceRequest {
   backupId: string;
 }
@@ -242,7 +252,7 @@ export interface ManagerInstanceActions {
     req: MobilePreviewUpdateInstanceRequest,
     ctx: OperationContext,
   ): Promise<unknown>;
-  backup(instanceId: string, ctx: OperationContext): Promise<unknown>;
+  backup(instanceId: string, req: BackupInstanceRequest, ctx: OperationContext): Promise<unknown>;
   /** Takes an automatic pre-restore backup, then applies the restore. */
   restore(instanceId: string, req: RestoreInstanceRequest, ctx: OperationContext): Promise<unknown>;
   clone(sourceInstanceId: string, req: CloneInstanceRequest, ctx: OperationContext): Promise<unknown>;

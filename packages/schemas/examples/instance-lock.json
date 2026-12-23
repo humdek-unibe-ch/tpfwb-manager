@@ -14,7 +14,7 @@
     "workerImageDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
     "migrationVersion": "Version20260605081254",
     "pluginApiVersion": "0.1.0",
-    "signedPayloadSha256": "sha256:63c97e076d0c93b81174754ba94267aa479dc2c00835d064348502ba7269ecce",
+    "signedPayloadSha256": "sha256:56b914c41eb04c51ad12af0327b36e0190e7f19090f33df3da78b544dd40d484",
     "requiredFrontendRange": ">=0.1.0 <0.2.0"
   },
   "services": {

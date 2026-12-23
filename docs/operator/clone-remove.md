@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`)
-Last verified: 2026-06-12
-Source of truth: `apps/cli/src/bin.ts`, `packages/instances/src/remove.ts`, `packages/backup/src/clone.ts`
+Last verified: 2026-12-22
+Source of truth: `apps/cli/src/commands/instance.ts`, `packages/instances/src/remove.ts`, `packages/backup/src/clone.ts`, `packages/schemas/src/data-volumes.ts`
 
 Both actions are also available in the persistent web UI with the same modes
 and typed confirmations — see
@@ -44,8 +44,8 @@ Options:
 | `--domain <domain>` | required for production sources | New domain for the clone. |
 | `--target-local-port <port>` | required for local sources | New `127.0.0.1` port for the clone. |
 | `--no-preserve-versions` | preserve | Resolve latest compatible versions instead of pinning the source lock. |
-| `--no-uploads` | copy | Do not copy uploads. |
-| `--no-plugins` | copy | Do not copy plugin artifacts. |
+| `--no-uploads` | copy | Do not copy the uploads (the `form_files` and `assets` volumes). |
+| `--no-plugins` | copy | Do not copy plugin artifacts (the `plugin_artifacts` and `plugin_artifacts_public` volumes). |
 | `--apply` | off | Materialise the target on disk (otherwise plan-only). |
 
 By default the clone **pins the source's versions** (via its lock file) so the

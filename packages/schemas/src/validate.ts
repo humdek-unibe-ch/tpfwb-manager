@@ -11,6 +11,7 @@ import type {
   InstanceManifest,
   MobilePreviewRelease,
   PluginRelease,
+  QuiesceJournal,
   RegistryIndex,
   SchedulerRelease,
   ServerInventory,
@@ -74,6 +75,61 @@ export const validateBackupManifest = (d: unknown): ValidationResult<BackupManif
   run('backupManifest', d);
 export const validateTrustedKeys = (d: unknown): ValidationResult<TrustedKeysFile> =>
   run('trustedKeys', d);
+
+/** Hand-checked: the backup quiesce journal is a tiny instance-local file. */
+export function validateQuiesceJournal(d: unknown): ValidationResult<QuiesceJournal> {
+  if (d === null || typeof d !== 'object' || Array.isArray(d)) {
+    return { valid: false, errors: ['(root) must be an object'] };
+  }
+  const o = d as Record<string, unknown>;
+  const errors: string[] = [];
+  if (typeof o.enabledByUs !== 'boolean') errors.push('enabledByUs must be a boolean');
+  if (typeof o.startedAt !== 'string' || o.startedAt.trim() === '') {
+    errors.push('startedAt must be a non-empty string');
+  }
+  if (o.operationId !== undefined && typeof o.operationId !== 'string') {
+    errors.push('operationId must be a string when present');
+  }
+
+  if (o.kind === 'backup') {
+    if (o.via !== 'maintenance' && o.via !== 'stop') errors.push('via must be "maintenance" or "stop"');
+    if (errors.length > 0) return { valid: false, errors };
+    const value: QuiesceJournal = {
+      kind: 'backup',
+      via: o.via as 'maintenance' | 'stop',
+      enabledByUs: o.enabledByUs as boolean,
+      startedAt: o.startedAt as string,
+    };
+    if (typeof o.operationId === 'string') value.operationId = o.operationId;
+    return { valid: true, value, errors: [] };
+  }
+
+  if (o.kind === 'update') {
+    if (o.phase !== 'paused' && o.phase !== 'replacing') {
+      errors.push('phase must be "paused" or "replacing"');
+    }
+    if (typeof o.targetVersion !== 'string' || o.targetVersion.trim() === '') {
+      errors.push('targetVersion must be a non-empty string');
+    }
+    if (o.backupId !== undefined && typeof o.backupId !== 'string') {
+      errors.push('backupId must be a string when present');
+    }
+    if (errors.length > 0) return { valid: false, errors };
+    const value: QuiesceJournal = {
+      kind: 'update',
+      phase: o.phase as 'paused' | 'replacing',
+      enabledByUs: o.enabledByUs as boolean,
+      targetVersion: o.targetVersion as string,
+      startedAt: o.startedAt as string,
+    };
+    if (typeof o.backupId === 'string') value.backupId = o.backupId;
+    if (typeof o.operationId === 'string') value.operationId = o.operationId;
+    return { valid: true, value, errors: [] };
+  }
+
+  errors.push('kind must be "backup" or "update"');
+  return { valid: false, errors };
+}
 
 export const SCHEMA_NAMES = Object.keys(ALL_SCHEMAS);
 

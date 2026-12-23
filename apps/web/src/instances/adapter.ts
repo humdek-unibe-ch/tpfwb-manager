@@ -19,6 +19,7 @@ import {
   hasPendingPluginOperations,
   cleanupInstanceOrphans,
   instanceBackup,
+  readInterruptedUpdate,
   instanceBackupPrune,
   instanceBackupScheduleGet,
   instanceBackupScheduleSet,
@@ -351,6 +352,8 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
         ...(req.channel ? { channel: req.channel as InstanceUpdateOptions['channel'] } : {}),
         acceptMigrationRisk: req.acceptMigrationRisk ?? false,
         approveMysqlMajor: req.approveMysqlMajor ?? false,
+        heldByOperationId: ctx.operationId,
+        operationId: ctx.operationId,
         // Stream each execution step into the journal live (log + checklist phase)
         // so the operator sees backup -> pull -> recreate -> migrate -> health
         // advance one by one instead of all at once when the update finishes.
@@ -412,11 +415,16 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       };
     },
 
-    async backup(instanceId, ctx) {
-      // Drive the live checklist from the backup's own stages (database →
-      // metadata → volumes → manifest) instead of one opaque "backup" phase.
-      await ctx.setPhase('database');
+    async backup(instanceId, req, ctx) {
+      // Drive the live checklist from the backup's own stages (quiesce →
+      // database → metadata → volumes → resume → manifest) instead of one
+      // opaque "backup" phase. An online backup has no quiesce/resume stage.
+      const mode = req.mode ?? 'maintenance';
+      await ctx.setPhase(mode === 'online' ? 'database' : 'quiesce');
       const res = await instanceBackup(deps, instanceId, {
+        mode,
+        heldByOperationId: ctx.operationId,
+        operationId: ctx.operationId,
         onStep: async (s) => {
           await ctx.setPhase(s.phase);
           await ctx.log(s.detail);
@@ -432,6 +440,15 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
     },
 
     async restore(instanceId, req, ctx) {
+      // A half-updated instance already has the update's backup; a new backup
+      // would refuse because the site must stay closed until restore.
+      const interrupted = await readInterruptedUpdate(deps, instanceId);
+      let preRestoreBackupId: string | undefined;
+      if (interrupted) {
+        await ctx.log(
+          `No new backup is taken: the update already made ${interrupted.backupId ?? 'a backup'} and the site was closed since.`,
+        );
+      } else {
       // Safety net first: an automatic pre-restore backup so the operator can
       // undo a restore that targeted the wrong snapshot. Keep the macro phase on
       // "pre-restore backup" and surface its inner stages as log lines (so the
@@ -439,9 +456,13 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       await ctx.setPhase('pre-restore backup');
       const pre = await instanceBackup(deps, instanceId, {
         origin: 'pre_restore',
+        heldByOperationId: ctx.operationId,
+        operationId: ctx.operationId,
         onStep: async (s) => ctx.log(`pre-restore backup: ${s.detail}`),
       });
       await ctx.log(`Pre-restore backup ${pre.backupId} written to ${pre.backupDir}.`);
+      preRestoreBackupId = pre.backupId;
+      }
 
       // The restore then drives the checklist row-by-row (verify → stop →
       // volumes → database → config → recreate → migrate → health).
@@ -460,7 +481,7 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       if (res.migrated) await ctx.log('Ran forward migrations (restored DB head differed from running code).');
       return {
         restoredFrom: req.backupId,
-        preRestoreBackupId: pre.backupId,
+        ...(preRestoreBackupId ? { preRestoreBackupId } : {}),
         migrated: res.migrated ?? false,
         health: res.health ?? null,
       };
@@ -638,11 +659,20 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       // CMS-requested core/frontend update lights up its real step checklist
       // (resolve → backup → pull → recreate → migrate → health) AS IT RUNS,
       // instead of only showing the steps after the fact.
-      const outcomes = await drainInstanceOperations(deps, instanceId, client, async (op, status, _percent, detail) => {
-        const step = cmsUpdatePhaseStep(op.kind, status);
-        if (step) await ctx.setPhase(step);
-        if (detail) await ctx.log(`Update to ${op.targetVersion}: ${detail}`);
-      });
+      const outcomes = await drainInstanceOperations(
+        deps,
+        instanceId,
+        client,
+        async (op, status, _percent, detail) => {
+          const step = cmsUpdatePhaseStep(op.kind, status);
+          if (step) await ctx.setPhase(step);
+          if (detail) await ctx.log(`Update to ${op.targetVersion}: ${detail}`);
+        },
+        // Nest the core update's pre-update backup under this poller operation's
+        // lock (same pattern as the GUI update path). Without this, exclusive
+        // ownership makes the backup refuse the poller's own lock.
+        { heldByOperationId: ctx.operationId, operationId: ctx.operationId },
+      );
       const lines: string[] = [];
       for (const outcome of outcomes) {
         if (outcome.result === 'noop') continue;
@@ -710,7 +740,11 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
 
     async runScheduledBackup(instanceId, ctx) {
       await ctx.setPhase('scheduled backup');
-      const entry = await instanceRunScheduledBackup(deps, instanceId, { log: (l) => void ctx.log(l) });
+      const entry = await instanceRunScheduledBackup(deps, instanceId, {
+        log: (l) => void ctx.log(l),
+        heldByOperationId: ctx.operationId,
+        operationId: ctx.operationId,
+      });
       if (entry.action === 'failed') throw new Error(entry.detail ?? 'Scheduled backup failed.');
       return entry;
     },

@@ -9,7 +9,7 @@
   "backend": {
     "image": "ghcr.io/humdek-unibe-ch/tpfwb-backend:0.1.0",
     "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
-    "phpVersion": "8.4"
+    "phpVersion": "8.5"
   },
   "worker": {
     "image": "ghcr.io/humdek-unibe-ch/tpfwb-worker:0.1.0",
@@ -29,8 +29,8 @@
     "manualConfirmationRequired": false
   },
   "security": {
-    "signature": "D0QKsbjxOw0dOvASI+rc78HC3TiFMFRqL11vb9vJ8pFx4ziyve3ZV3HFBWGw6Kz4fa/103pcqadhtW8krBYZAw==",
+    "signature": "fgFiXjrwZuTVgdB5veGLki9Ov2JbrhzTONa7R1ntZqlYMfpklvo2pz3yB4ubpTCLjJdwaf6O4mtgmb/nE0xMAg==",
     "keyId": "tpfwb-dev-fixture",
-    "signedPayloadSha256": "sha256:63c97e076d0c93b81174754ba94267aa479dc2c00835d064348502ba7269ecce"
+    "signedPayloadSha256": "sha256:56b914c41eb04c51ad12af0327b36e0190e7f19090f33df3da78b544dd40d484"
   }
 }

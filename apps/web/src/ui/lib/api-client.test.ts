@@ -32,6 +32,20 @@ describe('api client', () => {
     await expect(client.createBackup('clinic-a')).rejects.toBeInstanceOf(ApiError);
   });
 
+  it('sends the backup mode only when one is given', async () => {
+    const fetchImpl = vi.fn(async (_input: string, _init?: RequestInit) => jsonResponse({ operationId: 'op-1' }, 202));
+    const client = createApiClient({ fetchImpl });
+
+    await client.createBackup('clinic-a');
+    await client.createBackup('clinic-a', { mode: 'online' });
+
+    const [path, plain] = fetchImpl.mock.calls[0]!;
+    expect(path).toBe('/api/instances/clinic-a/backups');
+    expect(plain?.body).toBeUndefined();
+    const [, online] = fetchImpl.mock.calls[1]!;
+    expect(online?.body).toBe(JSON.stringify({ mode: 'online' }));
+  });
+
   it('reports a friendly message when the service is unreachable', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('ECONNREFUSED');

@@ -194,8 +194,9 @@ npm run cli -- instance update demo1 --channel test --version 0.1.1
 npm run cli -- instance health demo1
 ```
 
-The manager takes a backup first, re-pins the `0.1.1` digests, runs
-migrations, and health-checks; on failure it rolls back automatically. Reload
+The manager puts the site in maintenance, takes a backup while nothing can
+write, re-pins the `0.1.1` digests, runs migrations, health-checks, and opens
+the site again; on failure it rolls back automatically. Reload
 **Admin → System** in the CMS — the version now reads `0.1.1`.
 
 ## 7. Update the instance — path B: requested from the CMS

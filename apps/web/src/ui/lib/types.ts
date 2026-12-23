@@ -9,6 +9,7 @@
 import type { BackupOrigin, BackupRetentionPolicy, BackupSchedulePolicy, InstanceMode, ReleaseChannel } from '@tpfwb/manager-schemas';
 import type { CheckResult, CheckSeverity, ManagerUpdateCheck, RegistryVersions } from '../../actions';
 import type {
+  BackupInstanceRequest,
   BackupScheduleStatus,
   BackupSummary,
   CleanupOrphansResult,
@@ -38,6 +39,7 @@ import type {
 import type { OperationKind, OperationRecord, OperationStatus } from '../../jobs';
 
 export type {
+  BackupInstanceRequest,
   BackupOrigin,
   BackupRetentionPolicy,
   BackupSchedulePolicy,

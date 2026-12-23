@@ -3,8 +3,8 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0+`)
-Last verified: 2026-12-12
-Source of truth: `apps/cli/src/bin.ts`, `apps/cli/src/actions.ts`, `packages/core/src/update.ts`, `packages/resolver/src/core.ts`, `packages/app-actions/src/actions/update.ts`
+Last verified: 2026-12-22
+Source of truth: `apps/cli/src/commands/instance.ts`, `packages/core/src/update/execute.ts`, `packages/resolver/src/core.ts`, `packages/app-actions/src/actions/update.ts`, `packages/app-actions/src/actions/backup.ts`
 
 Updates are **backup-first** and **rollback-on-failure**. The manager resolves a
 compatible target version (honouring security advisories and core ⇄ frontend ⇄
@@ -38,14 +38,25 @@ Read the preflight output:
 tpfwb-manager instance update website1
 ```
 
-The execution is reported step by step. The manager:
+The execution is reported step by step. The manager holds the instance lock
+from the first step to the last. It:
 
-1. Takes a fresh **backup** first.
-2. Pulls the signed target images and re-pins digests in `lock.json`.
-3. Runs migrations.
-4. Health-checks.
-5. On any failure, **rolls back** to the pre-update state and reports
-   `ROLLED BACK`.
+1. Puts the site in **maintenance** and stops `worker` and `scheduler`.
+2. Takes a fresh **backup** while those writers stay paused, so no write can
+   land between the dump and the end of the update. If the backup fails, the
+   writers start again, maintenance is cleared, and nothing has changed.
+3. Snapshots the current compose, `.env`, manifest and lock.
+4. Pulls the signed target images, writes the new compose file, stops the
+   frontend, starts the private services, puts maintenance on the new backend,
+   then brings the whole stack up.
+5. Runs migrations, re-installs the plugins, health-checks, then clears
+   maintenance.
+6. On any failure after the snapshot, **rolls back** to the pre-update state
+   and reports `ROLLED BACK`.
+
+Between the backup and the end of the update the frontend stays the only way
+in, and it stays down until the new backend already has maintenance on. No
+request is accepted in that window.
 
 ### Destructive migrations
 
@@ -246,3 +257,22 @@ tpfwb-manager instance process-operations website1 \
 - If the instance is unhealthy after a manual change, see
   [safe mode & recovery](safe-mode-and-recovery.md) and
   [backup & restore](backup-restore.md).
+
+## If the manager dies during an update
+
+The update writes `quiesce.json` in the instance folder while the site is
+closed.
+
+- Stopped **before** the new version was put in place (`phase`: `paused`):
+  the next `tpfwb-manager instance backup <id>` or
+  `tpfwb-manager instance repair <id>` opens the site again.
+- Stopped **after** the new version was put in place (`phase`: `replacing`):
+  the site stays closed, because the database may be half changed. Backup,
+  repair and a new update refuse and name the backup to restore:
+
+```bash
+tpfwb-manager instance restore website1 <backupId> --apply
+```
+
+See
+[troubleshooting](troubleshooting.md#the-manager-died-during-an-update-and-the-site-is-still-closed).

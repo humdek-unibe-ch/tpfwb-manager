@@ -204,6 +204,29 @@ describe('plugin trust env (verification chain, security)', () => {
   });
 });
 
+describe('trusted proxies (per-address sign-in limit, F523)', () => {
+  const privateRanges = '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16';
+
+  it('sets the trusted proxies to the private ranges', () => {
+    const env = buildInstanceEnv(input);
+    expect(env.SYMFONY_TRUSTED_PROXIES).toBe(privateRanges);
+  });
+
+  it('lets the operator override the trusted proxies', () => {
+    const env = buildInstanceEnv({
+      ...input,
+      envOverrides: { SYMFONY_TRUSTED_PROXIES: '172.30.0.0/16' },
+    });
+    expect(env.SYMFONY_TRUSTED_PROXIES).toBe('172.30.0.0/16');
+    expect(MANAGER_CONTROLLED_ENV_KEYS).not.toContain('SYMFONY_TRUSTED_PROXIES');
+  });
+
+  it('writes the default private ranges into the rendered dotenv', () => {
+    const dotenv = renderDotEnv(buildInstanceEnv(input));
+    expect(dotenv).toContain(`SYMFONY_TRUSTED_PROXIES=${privateRanges}`);
+  });
+});
+
 describe('auth brute-force limits (backend rate limiter)', () => {
   it('lists every limit with the backend defaults so operators can see and tune them', () => {
     const env = buildInstanceEnv(input);
@@ -213,6 +236,14 @@ describe('auth brute-force limits (backend rate limiter)', () => {
     expect(env.AUTH_2FA_WINDOW).toBe('15minutes');
     expect(env.AUTH_RECOVERY_MAX_REQUESTS).toBe('3');
     expect(env.AUTH_RECOVERY_WINDOW).toBe('1hour');
+    expect(env.AUTH_IP_MAX_ATTEMPTS).toBe('100');
+    expect(env.AUTH_IP_WINDOW).toBe('15minutes');
+    expect(env.AUTH_RECOVERY_IP_MAX_REQUESTS).toBe('20');
+    expect(env.AUTH_RECOVERY_IP_WINDOW).toBe('1hour');
+    expect(env.AUTH_REGISTER_MAX_REQUESTS).toBe('5');
+    expect(env.AUTH_REGISTER_WINDOW).toBe('1hour');
+    expect(env.AUTH_REGISTER_IP_MAX_REQUESTS).toBe('100');
+    expect(env.AUTH_REGISTER_IP_WINDOW).toBe('1hour');
   });
 
   it('is operator-editable, not a manager-controlled structural key', () => {
@@ -224,7 +255,7 @@ describe('auth brute-force limits (backend rate limiter)', () => {
   it('round-trips through the unquoted dotenv file without spaces the backend parser would reject', () => {
     const env = buildInstanceEnv(input);
     const authKeys = Object.keys(env).filter((k) => k.startsWith('AUTH_'));
-    expect(authKeys).toHaveLength(6);
+    expect(authKeys).toHaveLength(14);
     const parsed = parseDotEnv(renderDotEnv(env));
     for (const key of authKeys) {
       expect(env[key]).not.toMatch(/\s/);
@@ -248,7 +279,29 @@ describe('scheduler loop settings (read by the image\'s own scheduler loop, F309
     });
     expect(env.SCHEDULED_JOBS_CONCURRENCY).toBe('8');
     expect(env.SCHEDULED_JOBS_TICK_SECONDS).toBe('30');
-    expect(MANAGER_CONTROLLED_ENV_KEYS.filter((k) => k.startsWith('SCHEDULED_JOBS_'))).toEqual([]);
+    expect(MANAGER_CONTROLLED_ENV_KEYS).not.toContain('SCHEDULED_JOBS_CONCURRENCY');
+    expect(MANAGER_CONTROLLED_ENV_KEYS).not.toContain('SCHEDULED_JOBS_TICK_SECONDS');
+  });
+
+  it('writes the scheduler limit and cache prefix', () => {
+    const env = buildInstanceEnv({ ...input, instanceId: 'qa-inst' });
+    const dotenv = renderDotEnv(env);
+    expect(env.SCHEDULED_JOBS_LIMIT).toBe('50');
+    expect(env.CACHE_PREFIX_SEED).toBe('qa-inst');
+    expect(dotenv).toContain('SCHEDULED_JOBS_LIMIT=50');
+    expect(dotenv).toContain('CACHE_PREFIX_SEED=qa-inst');
+  });
+
+  it('ignores an override of a controlled key', () => {
+    const env = buildInstanceEnv({
+      ...input,
+      instanceId: 'qa-inst',
+      envOverrides: { CACHE_PREFIX_SEED: 'x', SCHEDULED_JOBS_LIMIT: '1' },
+    });
+    expect(env.CACHE_PREFIX_SEED).toBe('qa-inst');
+    expect(env.SCHEDULED_JOBS_LIMIT).toBe('50');
+    expect(MANAGER_CONTROLLED_ENV_KEYS).toContain('CACHE_PREFIX_SEED');
+    expect(MANAGER_CONTROLLED_ENV_KEYS).toContain('SCHEDULED_JOBS_LIMIT');
   });
 });
 

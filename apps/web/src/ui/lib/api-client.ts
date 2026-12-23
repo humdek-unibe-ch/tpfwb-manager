@@ -12,6 +12,7 @@
  * - `fetch` is injectable so the client is unit-testable without a network.
  */
 import type {
+  BackupInstanceRequest,
   BackupSchedulePolicy,
   BackupScheduleStatus,
   BackupSummary,
@@ -152,7 +153,8 @@ export interface ApiClient {
     instanceId: string,
     req: MobilePreviewUpdateInstanceRequest,
   ): Promise<StartedOperation>;
-  createBackup(instanceId: string): Promise<StartedOperation>;
+  /** Default mode is `maintenance` (consistent, short pause); `online` skips the pause. */
+  createBackup(instanceId: string, req?: BackupInstanceRequest): Promise<StartedOperation>;
   restoreBackup(instanceId: string, backupId: string): Promise<StartedOperation>;
   cloneInstance(instanceId: string, req: CloneInstanceRequest): Promise<StartedOperation>;
   /** Change the routed domain / local port; the instance restarts automatically. */
@@ -324,8 +326,8 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       request<StartedOperation>(`/api/instances/${encodeURIComponent(instanceId)}/frontend-update`, 'POST', req),
     executeMobilePreviewUpdate: (instanceId, req) =>
       request<StartedOperation>(`/api/instances/${encodeURIComponent(instanceId)}/mobile-preview-update`, 'POST', req),
-    createBackup: (instanceId) =>
-      request<StartedOperation>(`/api/instances/${encodeURIComponent(instanceId)}/backups`, 'POST'),
+    createBackup: (instanceId, req) =>
+      request<StartedOperation>(`/api/instances/${encodeURIComponent(instanceId)}/backups`, 'POST', req),
     restoreBackup: (instanceId, backupId) =>
       request<StartedOperation>(
         `/api/instances/${encodeURIComponent(instanceId)}/backups/${encodeURIComponent(backupId)}/restore`,

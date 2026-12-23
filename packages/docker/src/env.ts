@@ -29,6 +29,8 @@ export const INTERNAL_MERCURE_HUB_URL = 'http://mercure/.well-known/mercure';
  */
 export const DEFAULT_SCHEDULER_TICK_SECONDS = 60;
 export const DEFAULT_SCHEDULER_CONCURRENCY = 4;
+export const MAX_SCHEDULER_CONCURRENCY = 32;
+export const DEFAULT_SCHEDULER_LIMIT = 50;
 
 export interface InstanceEnvInput {
   instanceId: string;
@@ -87,16 +89,19 @@ export interface InstanceEnvInput {
 }
 
 /**
- * Env keys the manager always owns: instance identity, internal Docker routing,
- * JWT key file paths, the public Mercure/edge URLs, plugin-trust + signature
- * enforcement, and the injected version stamps. Operators may NOT override these
- * from the environment editor — a wrong value here silently breaks networking,
- * auth, or the plugin catalogue. `MAILER_DSN` is included on purpose: a real
- * SMTP DSN can carry credentials, so it must go through the dedicated mailer
- * flow (stored in the restricted `secrets.env`), never the non-secret `.env`.
+ * Env keys the manager always owns: instance identity, the Redis cache prefix
+ * (the instance id, so two instances on one Redis do not share keys), internal
+ * Docker routing, JWT key file paths, the public Mercure/edge URLs, plugin-trust
+ * + signature enforcement, the scheduler per-run limit, and the injected version
+ * stamps. Operators may NOT override these from the environment editor — a wrong
+ * value here silently breaks networking, auth, caching, or the plugin catalogue.
+ * `MAILER_DSN` is included on purpose: a real SMTP DSN can carry credentials,
+ * so it must go through the dedicated mailer flow (stored in the restricted
+ * `secrets.env`), never the non-secret `.env`.
  */
 export const MANAGER_CONTROLLED_ENV_KEYS: readonly string[] = [
   'TPFWB_INSTANCE_ID',
+  'CACHE_PREFIX_SEED',
   'TPFWB_MODE',
   'TPFWB_CMS_VERSION',
   'TPFWB_FRONTEND_VERSION',
@@ -112,6 +117,7 @@ export const MANAGER_CONTROLLED_ENV_KEYS: readonly string[] = [
   'TPFWB_PLUGIN_TRUSTED_KEYS',
   'TPFWB_PLUGIN_REQUIRE_SIGNATURE',
   'TPFWB_PLUGIN_DEFAULT_REGISTRY_URL',
+  'SCHEDULED_JOBS_LIMIT',
 ];
 
 export interface InstanceRouting {
@@ -194,6 +200,9 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     APP_ENV: 'prod',
     APP_DEBUG: '0',
     TPFWB_INSTANCE_ID: input.instanceId,
+    // Redis cache prefix: one instance, one identity, so two instances that
+    // share a Redis do not read each other's keys (F368).
+    CACHE_PREFIX_SEED: input.instanceId,
     TPFWB_MODE: input.mode,
     // The env names the backend actually reads (config/services.yaml):
     // TPFWB_CMS_VERSION feeds plugin-compatibility checks + the version
@@ -236,6 +245,9 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     // set here and NOT in the compose `environment:` block (that would win over
     // this file and ignore the operator's value).
     SCHEDULED_JOBS_CONCURRENCY: String(DEFAULT_SCHEDULER_CONCURRENCY),
+    // Jobs one scheduler run may take. Manager-owned (D316, 3h.4): the
+    // instance default is 50; an operator override is ignored.
+    SCHEDULED_JOBS_LIMIT: String(DEFAULT_SCHEDULER_LIMIT),
     // JWT key *paths* are not secret (the keys themselves live in ./secrets/jwt,
     // mounted read-only at /app/config/jwt). The passphrase is in secrets.env.
     JWT_SECRET_KEY: '/app/config/jwt/private.pem',
@@ -245,7 +257,10 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     JWT_TOKEN_TTL: '3600',
     JWT_REFRESH_TOKEN_TTL: '2592000',
     // Auth brute-force limits (backend config/packages/rate_limiter.yaml):
-    // failed logins / wrong 2FA codes per account, reset mails per address.
+    // failed logins, wrong 2FA codes, reset mails and registrations per
+    // account, and (AUTH_IP_* / AUTH_RECOVERY_IP_* / AUTH_REGISTER_IP_*) the
+    // same per visitor address over all accounts — counted only when the backend sees the visitor's address
+    // (direct call, or a trusted proxy that forwarded X-Forwarded-For).
     // Listed so operators can tune them in the environment editor; the
     // backend falls back to the same values when unset. Windows carry no
     // spaces because this file is unquoted dotenv.
@@ -255,6 +270,21 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     AUTH_2FA_WINDOW: '15minutes',
     AUTH_RECOVERY_MAX_REQUESTS: '3',
     AUTH_RECOVERY_WINDOW: '1hour',
+    AUTH_IP_MAX_ATTEMPTS: '100',
+    AUTH_IP_WINDOW: '15minutes',
+    AUTH_RECOVERY_IP_MAX_REQUESTS: '20',
+    AUTH_RECOVERY_IP_WINDOW: '1hour',
+    AUTH_REGISTER_MAX_REQUESTS: '5',
+    AUTH_REGISTER_WINDOW: '1hour',
+    AUTH_REGISTER_IP_MAX_REQUESTS: '100',
+    AUTH_REGISTER_IP_WINDOW: '1hour',
+    // The backend is reached only through the instance network (the frontend
+    // BFF and the mobile preview proxy), which forward the visitor address as
+    // X-Forwarded-For; trusting the private ranges lets the per-address sign-in
+    // limit see the visitor (rule 4.12, F523); the backend publishes no port,
+    // so nothing outside the instance network reaches it. Operator overrides
+    // keep working as for the other entries.
+    SYMFONY_TRUSTED_PROXIES: '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
     // Browser traffic normally reaches the API through the frontend BFF (same
     // origin), but the backend ALSO validates the request Origin for CORS and
     // CSRF. Localhost tooling is always allowed; a production instance also
