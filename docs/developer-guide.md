@@ -80,6 +80,29 @@ The suite follows the canonical TPF Workbench testing rules (see `AGENTS.md`):
 Run everything with `npm test`; scope while iterating with
 `npx vitest run <path>` or `npx vitest run apps/web/src/ui`.
 
+### The install test
+
+The real Docker journey is `e2e/docker-e2e.test.ts` (11 tests). It is skipped
+unless `TPFWB_MANAGER_E2E=1`. From this repository:
+
+```powershell
+$env:TPFWB_MANAGER_E2E='1'; npm run e2e
+```
+
+It builds four `:e2e` images from the sibling backend and frontend checkouts
+(`e2e/build-images.mjs`), writes a signed `test`-channel registry
+(`e2e/build-test-registry.mjs`), and installs, updates, backs up, restores,
+clones and removes disposable instances. `registryIndex(versions, baseUrl)` is
+the object that registry writes: it includes `mobilePreview: []`, PHP `8.5`,
+MySQL `>=8.4 <10`, and Redis `{ supportedVersions: '>=8 <9', recommendedImage:
+'redis:8.8' }`. `e2e/harness.test.ts` ("the whole test index is valid") checks
+that index without Docker.
+
+The same journey runs in `.github/workflows/e2e-docker.yml` (workflow name
+`manager-e2e-docker`). It is off the pull-request gate. It runs on
+`workflow_dispatch`, on a `push` that changes that workflow file or `e2e/**`,
+and on the nightly schedule `23 3 * * *` (03:23 UTC).
+
 ### What every change must ship
 
 - A new feature: at least one test at the right layer.
