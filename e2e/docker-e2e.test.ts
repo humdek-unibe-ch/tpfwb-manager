@@ -195,7 +195,7 @@ describe.skipIf(!E2E_ENABLED)('manager docker e2e (TPFWB_MANAGER_E2E)', () => {
     });
     expect(res.version).toBe(baseVersion);
     expect(res.broughtUp).toBe(true);
-    expect(res.provision?.ok).toBe(true);
+    expect(res.provision?.ok, `provision: ${JSON.stringify(res.provision)}`).toBe(true);
     expect(typeof res.adminPassword).toBe('string');
     adminPwA = res.adminPassword ?? '';
     expect(adminPwA.length).toBeGreaterThan(0);
