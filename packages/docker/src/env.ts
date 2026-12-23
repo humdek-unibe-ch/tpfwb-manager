@@ -29,6 +29,7 @@ export const INTERNAL_MERCURE_HUB_URL = 'http://mercure/.well-known/mercure';
  */
 export const DEFAULT_SCHEDULER_TICK_SECONDS = 60;
 export const DEFAULT_SCHEDULER_CONCURRENCY = 4;
+export const MAX_SCHEDULER_CONCURRENCY = 32;
 export const DEFAULT_SCHEDULER_LIMIT = 50;
 
 export interface InstanceEnvInput {
@@ -256,7 +257,10 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     JWT_TOKEN_TTL: '3600',
     JWT_REFRESH_TOKEN_TTL: '2592000',
     // Auth brute-force limits (backend config/packages/rate_limiter.yaml):
-    // failed logins / wrong 2FA codes per account, reset mails per address.
+    // failed logins, wrong 2FA codes, reset mails and registrations per
+    // account, and (AUTH_IP_* / AUTH_RECOVERY_IP_* / AUTH_REGISTER_IP_*) the
+    // same per visitor address over all accounts — counted only when the backend sees the visitor's address
+    // (direct call, or a trusted proxy that forwarded X-Forwarded-For).
     // Listed so operators can tune them in the environment editor; the
     // backend falls back to the same values when unset. Windows carry no
     // spaces because this file is unquoted dotenv.
@@ -266,6 +270,14 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     AUTH_2FA_WINDOW: '15minutes',
     AUTH_RECOVERY_MAX_REQUESTS: '3',
     AUTH_RECOVERY_WINDOW: '1hour',
+    AUTH_IP_MAX_ATTEMPTS: '100',
+    AUTH_IP_WINDOW: '15minutes',
+    AUTH_RECOVERY_IP_MAX_REQUESTS: '20',
+    AUTH_RECOVERY_IP_WINDOW: '1hour',
+    AUTH_REGISTER_MAX_REQUESTS: '5',
+    AUTH_REGISTER_WINDOW: '1hour',
+    AUTH_REGISTER_IP_MAX_REQUESTS: '100',
+    AUTH_REGISTER_IP_WINDOW: '1hour',
     // The backend is reached only through the instance network (the frontend
     // BFF and the mobile preview proxy), which forward the visitor address as
     // X-Forwarded-For; trusting the private ranges lets the per-address sign-in

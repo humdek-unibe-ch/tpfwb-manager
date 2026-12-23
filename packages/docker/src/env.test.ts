@@ -236,6 +236,14 @@ describe('auth brute-force limits (backend rate limiter)', () => {
     expect(env.AUTH_2FA_WINDOW).toBe('15minutes');
     expect(env.AUTH_RECOVERY_MAX_REQUESTS).toBe('3');
     expect(env.AUTH_RECOVERY_WINDOW).toBe('1hour');
+    expect(env.AUTH_IP_MAX_ATTEMPTS).toBe('100');
+    expect(env.AUTH_IP_WINDOW).toBe('15minutes');
+    expect(env.AUTH_RECOVERY_IP_MAX_REQUESTS).toBe('20');
+    expect(env.AUTH_RECOVERY_IP_WINDOW).toBe('1hour');
+    expect(env.AUTH_REGISTER_MAX_REQUESTS).toBe('5');
+    expect(env.AUTH_REGISTER_WINDOW).toBe('1hour');
+    expect(env.AUTH_REGISTER_IP_MAX_REQUESTS).toBe('100');
+    expect(env.AUTH_REGISTER_IP_WINDOW).toBe('1hour');
   });
 
   it('is operator-editable, not a manager-controlled structural key', () => {
@@ -247,7 +255,7 @@ describe('auth brute-force limits (backend rate limiter)', () => {
   it('round-trips through the unquoted dotenv file without spaces the backend parser would reject', () => {
     const env = buildInstanceEnv(input);
     const authKeys = Object.keys(env).filter((k) => k.startsWith('AUTH_'));
-    expect(authKeys).toHaveLength(6);
+    expect(authKeys).toHaveLength(14);
     const parsed = parseDotEnv(renderDotEnv(env));
     for (const key of authKeys) {
       expect(env[key]).not.toMatch(/\s/);
