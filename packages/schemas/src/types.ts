@@ -572,6 +572,37 @@ export interface SupportBundleMeta {
   contents: string[];
 }
 
+/**
+ * On-disk journal a maintenance backup writes before it pauses writers.
+ * A later run (next backup, or `instance repair`) undoes what it records when
+ * the manager died mid-backup.
+ */
+export interface BackupQuiesceJournal {
+  kind: 'backup';
+  via: 'maintenance' | 'stop';
+  enabledByUs: boolean;
+  startedAt: string;
+  operationId?: string;
+}
+
+/**
+ * On-disk journal a core update writes while the instance is closed.
+ * `paused`: nothing of the new version is in place yet; the next backup or
+ * repair may reopen the site. `replacing`: the new version is in place and
+ * the database may be half changed; the site stays closed until a restore.
+ */
+export interface UpdateJournal {
+  kind: 'update';
+  phase: 'paused' | 'replacing';
+  enabledByUs: boolean;
+  targetVersion: string;
+  backupId?: string;
+  startedAt: string;
+  operationId?: string;
+}
+
+export type QuiesceJournal = BackupQuiesceJournal | UpdateJournal;
+
 // ---------------------------------------------------------------------------
 // CMS-facing system/version + update contracts
 // ---------------------------------------------------------------------------

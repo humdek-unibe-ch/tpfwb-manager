@@ -16,6 +16,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import nacl from 'tweetnacl';
+import { REQUIRED_BACKUP_AREAS, filesForBackupArea } from '@tpfwb/manager-backup';
 import { canonicalize, sha256Hex } from '@tpfwb/manager-registry';
 import {
   validateBackupManifest,
@@ -197,6 +198,8 @@ const updatePreflight = {
   rollback: { automaticBeforeMigrations: true, automaticAfterDestructiveMigrations: false },
 };
 
+// A complete backup lists every file of every area it names. The names come from
+// the same table restore checks, so this example can never drift from a real one.
 const backupManifest = {
   backupManifestVersion: 1,
   backupId: 'backup-20260605-website1-001',
@@ -207,11 +210,13 @@ const backupManifest = {
   tpfwbVersion: '0.1.0',
   migrationVersion: 'Version20260605081254',
   plugins: [{ id: 'survey-js', version: '0.1.0' }],
-  includedAreas: ['database', 'uploads', 'plugin_artifacts', 'manifest', 'lock'],
-  files: [
-    { path: 'database.sql.gz', sha256: 'sha256:9999999999999999999999999999999999999999999999999999999999999999', bytes: 10485760 },
-    { path: 'uploads.tar.gz', sha256: 'sha256:aaaa999999999999999999999999999999999999999999999999999999999999', bytes: 2097152 },
-  ],
+  includedAreas: [...REQUIRED_BACKUP_AREAS],
+  files: REQUIRED_BACKUP_AREAS.flatMap((area) => filesForBackupArea(area)).map((file, index) => ({
+    path: file,
+    // Obviously fake but valid digests (one repeated hex digit per file).
+    sha256: `sha256:${(index + 1).toString(16).repeat(64)}`,
+    bytes: 1048576 * (index + 1),
+  })),
 };
 
 const files: { name: string; data: unknown; validate: (d: unknown) => ValidationResult<unknown> }[] = [

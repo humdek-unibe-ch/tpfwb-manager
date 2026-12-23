@@ -11,12 +11,13 @@ export interface InstancePaths {
   secretsDir: string;
   manifestPath: string;
   lockPath: string;
-  uploadsDir: string;
   pluginsDir: string;
   backupsDir: string;
   logsDir: string;
   updateOpsDir: string;
   readmePath: string;
+  /** Written before a maintenance backup pauses writers; removed after a clean resume. */
+  quiesceJournalPath: string;
 }
 
 export function serverInventoryPath(root: string = DEFAULT_ROOT): string {
@@ -40,12 +41,12 @@ export function instancePaths(instanceId: string, root: string = DEFAULT_ROOT): 
     secretsDir: path.join(dir, 'secrets'),
     manifestPath: path.join(dir, 'tpfwb.instance.json'),
     lockPath: path.join(dir, 'tpfwb.lock.json'),
-    uploadsDir: path.join(dir, 'uploads'),
     pluginsDir: path.join(dir, 'plugins'),
     backupsDir: path.join(dir, 'backups'),
     logsDir: path.join(dir, 'logs'),
     updateOpsDir: path.join(dir, 'update-operations'),
     readmePath: path.join(dir, 'README.md'),
+    quiesceJournalPath: path.join(dir, 'quiesce.json'),
   };
 }
 
@@ -54,7 +55,6 @@ export function instanceDirectories(paths: InstancePaths): string[] {
   return [
     paths.dir,
     paths.secretsDir,
-    paths.uploadsDir,
     paths.pluginsDir,
     paths.backupsDir,
     paths.logsDir,
