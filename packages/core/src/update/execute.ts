@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: MPL-2.0
 /**
  * Core update execution: the ordered, safe, rollback-on-failure update
- * (backup -> snapshot -> maintenance -> pull/apply/up -> migrate -> health),
- * with automatic rollback to the pre-update snapshot/backup on any failure.
- * Volumes (DB/uploads/plugins) always survive.
+ * (maintenance -> pause writers -> backup -> snapshot -> pull/apply ->
+ * recreate without the frontend -> re-assert maintenance -> up -> migrate ->
+ * health), with automatic rollback to the pre-update snapshot/backup on any
+ * failure. Volumes (DB/uploads/plugins) always survive.
  */
 import { composeCommands, type ComposeRunner } from '@tpfwb/manager-docker';
 import { isHealthy, type HealthReport } from '../health.js';
@@ -20,6 +21,12 @@ export interface UpdateRollbackContext {
   /** True when the target's migrations were flagged destructive. */
   destructive: boolean;
 }
+
+/**
+ * Background writers stopped before the backup. The frontend stays up so the
+ * site can still show the maintenance page until the new images are applied.
+ */
+export const UPDATE_PAUSE_SERVICES = ['worker', 'scheduler'] as const;
 
 /**
  * Traffic-producing services taken offline during the maintenance window. The
@@ -70,6 +77,19 @@ export interface UpdateExecutionDeps {
   /** Stop the given services (`docker compose stop <names>`) without removing them or any volume. */
   stopServices?: (names: readonly string[]) => Promise<void>;
   /**
+   * Recreate every service except the frontend and the mobile preview, so the
+   * new backend is up (and can take the maintenance lock) before anything
+   * reachable from outside starts.
+   */
+  startWithoutFrontend: () => Promise<void>;
+  /** Start worker and scheduler after a backup or snapshot that failed before any mutation. */
+  resumeServices: () => Promise<void>;
+  /**
+   * Records how far the update has gone in `quiesce.json`. `done` deletes the
+   * journal. Optional: omitted in unit tests that do not exercise recovery.
+   */
+  markPhase?: (phase: 'paused' | 'replacing' | 'done', backupId?: string) => Promise<void>;
+  /**
    * Live progress hook, called the moment each step is recorded (not at the end)
    * so the manager journal can advance its phase + stream the log in real time.
    * It must never break the update: a throwing hook is swallowed.
@@ -114,15 +134,66 @@ export async function executeUpdate(
     steps,
   };
 
-  // Backup first — before any mutation. A failure here aborts without rollback.
+  const abortBeforeMutation = async (): Promise<boolean> => {
+    let resumed = true;
+    try {
+      await deps.resumeServices();
+    } catch {
+      resumed = false;
+    }
+    let exited = true;
+    if (deps.exitMaintenance) {
+      try {
+        await deps.exitMaintenance();
+      } catch {
+        exited = false;
+      }
+    }
+    return resumed && exited;
+  };
+
+  const finishJournal = async (): Promise<void> => {
+    if (!deps.markPhase) return;
+    try {
+      await deps.markPhase('done');
+    } catch (err) {
+      await emitStep(steps, deps.onStep, { name: 'journal', status: 'failed', detail: errMessage(err) });
+    }
+  };
+
+  // Close the instance before the backup so no write lands between the dump
+  // and the end of the update. A failure here aborts with the site reopened.
+  try {
+    if (deps.markPhase) await deps.markPhase('paused');
+    if (deps.enterMaintenance) {
+      await deps.enterMaintenance();
+      await emitStep(steps, deps.onStep, { name: 'maintenance-enter', status: 'done' });
+    }
+    if (deps.stopServices) {
+      await deps.stopServices(UPDATE_PAUSE_SERVICES);
+      await emitStep(steps, deps.onStep, {
+        name: 'stop-services',
+        status: 'done',
+        detail: UPDATE_PAUSE_SERVICES.join(','),
+      });
+    }
+  } catch (err) {
+    await emitStep(steps, deps.onStep, { name: 'maintenance-enter', status: 'failed', detail: errMessage(err) });
+    if (await abortBeforeMutation()) await finishJournal();
+    return report;
+  }
+
+  // Backup first among mutations. A failure here aborts without rollback.
   let backupId: string;
   try {
     const b = await deps.takeBackup();
     backupId = b.backupId;
     report.backupId = backupId;
     await emitStep(steps, deps.onStep, { name: 'backup', status: 'done', detail: backupId });
+    if (deps.markPhase) await deps.markPhase('paused', backupId);
   } catch (err) {
     await emitStep(steps, deps.onStep, { name: 'backup', status: 'failed', detail: errMessage(err) });
+    if (await abortBeforeMutation()) await finishJournal();
     return report;
   }
 
@@ -133,24 +204,7 @@ export async function executeUpdate(
     await emitStep(steps, deps.onStep, { name: 'snapshot', status: 'done' });
   } catch (err) {
     await emitStep(steps, deps.onStep, { name: 'snapshot', status: 'failed', detail: errMessage(err) });
-    return report;
-  }
-
-  // Enter maintenance and take the traffic producers offline BEFORE any
-  // mutation. Nothing is mutated yet, so a failure here aborts cleanly (with a
-  // best-effort exit so the instance is never left stuck in maintenance).
-  try {
-    if (deps.enterMaintenance) {
-      await deps.enterMaintenance();
-      await emitStep(steps, deps.onStep, { name: 'maintenance-enter', status: 'done' });
-    }
-    if (deps.stopServices) {
-      await deps.stopServices(MAINTENANCE_STOP_SERVICES);
-      await emitStep(steps, deps.onStep, { name: 'stop-services', status: 'done', detail: MAINTENANCE_STOP_SERVICES.join(',') });
-    }
-  } catch (err) {
-    await emitStep(steps, deps.onStep, { name: 'maintenance-enter', status: 'failed', detail: errMessage(err) });
-    await safeExitMaintenance(deps);
+    if (await abortBeforeMutation()) await finishJournal();
     return report;
   }
 
@@ -161,19 +215,34 @@ export async function executeUpdate(
     await deps.runner.run(deps.instanceDir, composeCommands.pull());
     await emitStep(steps, deps.onStep, { name: 'pull', status: 'done' });
 
+    try {
+      if (deps.markPhase) await deps.markPhase('replacing', backupId);
+    } catch (err) {
+      await emitStep(steps, deps.onStep, { name: 'journal', status: 'failed', detail: errMessage(err) });
+      if (await abortBeforeMutation()) await finishJournal();
+      return report;
+    }
+
     await deps.applyArtifacts();
     await emitStep(steps, deps.onStep, { name: 'apply-artifacts', status: 'done' });
 
-    await deps.runner.run(deps.instanceDir, composeCommands.upDetached());
-    await emitStep(steps, deps.onStep, { name: 'up', status: 'done' });
+    // The frontend is the only way in from outside. Stop it, bring up the new
+    // backend (and the other private services), then put maintenance on the
+    // fresh backend before `up` starts the frontend again.
+    if (deps.stopServices) {
+      await deps.stopServices(['frontend']);
+      await emitStep(steps, deps.onStep, { name: 'stop-frontend', status: 'done', detail: 'frontend' });
+    }
+    await deps.startWithoutFrontend();
+    await emitStep(steps, deps.onStep, { name: 'start-without-frontend', status: 'done' });
 
-    // `up` recreated the backend (new image) AND restarted the frontend, so the
-    // maintenance lock (ephemeral container fs) is gone. Re-assert it on the
-    // fresh backend so the migrate + health window is still gated.
     if (deps.enterMaintenance) {
       await deps.enterMaintenance();
       await emitStep(steps, deps.onStep, { name: 'maintenance-reassert', status: 'done' });
     }
+
+    await deps.runner.run(deps.instanceDir, composeCommands.upDetached());
+    await emitStep(steps, deps.onStep, { name: 'up', status: 'done' });
 
     migrationsAttempted = true;
     await deps.runMigrations();
@@ -193,6 +262,7 @@ export async function executeUpdate(
         migrated: migrationsAttempted,
         destructive,
       });
+      if (report.rolledBack) await finishJournal();
       return report;
     }
     await emitStep(steps, deps.onStep, { name: 'health', status: 'done', detail: 'healthy' });
@@ -203,6 +273,7 @@ export async function executeUpdate(
       await emitStep(steps, deps.onStep, { name: 'maintenance-exit', status: 'done' });
     }
 
+    await finishJournal();
     report.ok = true;
     return report;
   } catch (err) {
@@ -213,6 +284,7 @@ export async function executeUpdate(
       migrated: migrationsAttempted,
       destructive,
     });
+    if (report.rolledBack) await finishJournal();
     return report;
   }
 }

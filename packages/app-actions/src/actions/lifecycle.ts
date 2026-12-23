@@ -12,6 +12,7 @@ import type { InstanceManifest } from '@tpfwb/manager-schemas';
 import {
   DEFAULT_PROXY_NETWORK,
   MANAGER_CONTROLLED_ENV_KEYS,
+  MAX_SCHEDULER_CONCURRENCY,
   buildInstanceEnv,
   composeCommands,
   parseDotEnv,
@@ -594,6 +595,12 @@ export async function instanceSetEnv(deps: ActionDeps, instanceId: string, opts:
     const value = rawValue;
     if (/[\r\n]/.test(value)) {
       throw new Error(`The value for ${key} must be a single line (no newlines).`);
+    }
+    if (key === 'SCHEDULED_JOBS_CONCURRENCY') {
+      const n = Number(value);
+      if (!Number.isInteger(n) || String(n) !== value || n < 1 || n > MAX_SCHEDULER_CONCURRENCY) {
+        throw new Error('SCHEDULED_JOBS_CONCURRENCY must be a whole number from 1 to 32.');
+      }
     }
     sanitized[key] = value;
   }

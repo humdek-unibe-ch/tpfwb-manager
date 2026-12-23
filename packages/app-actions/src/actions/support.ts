@@ -12,16 +12,19 @@ import { validateInstanceManifest } from '@tpfwb/manager-schemas';
 import type { BackupManifest, InstanceManifest, InstanceMode } from '@tpfwb/manager-schemas';
 import { buildInstanceRouting, composeCommands, composeProjectName } from '@tpfwb/manager-docker';
 import {
+  InstanceLockedError,
   InventoryStore,
   LockStore,
   ManifestStore,
   instancePaths,
   instancesDir,
   proxyDir,
+  withInstanceOwnership,
 } from '@tpfwb/manager-instances';
 import { assembleSupportBundle, redactString } from '@tpfwb/manager-support';
 import { parseEnv, readManifestFriendly, type ActionDeps, type PluginDrainOverrides } from './shared.js';
 import { drainInstancePluginOperations } from './operations.js';
+import { recoverInterruptedQuiesce } from './backup.js';
 
 // ---------------------------------------------------------------------------
 // instance support-bundle (redacted)
@@ -228,6 +231,17 @@ export interface RepairOutcome {
   notes: string[];
 }
 
+export interface RepairOptions {
+  /**
+   * Accepted for CLI compatibility. Never bypasses a live instance lock;
+   * recovery refuses an active owner even when this is set.
+   */
+  force?: boolean;
+  /** When the caller already holds the instance lock, nest under it. */
+  heldByOperationId?: string;
+  operationId?: string;
+}
+
 /**
  * Repairs an instance whose `tpfwb.instance.json` is missing or invalid
  * (the "instance is gone" failure). Sources, in order of fidelity:
@@ -237,16 +251,48 @@ export interface RepairOutcome {
  * 3. Reconstruction from inventory entry + lock file + compose file (versions
  *    from the lock, images/mode/port from compose, domain from the inventory).
  *
- * Never touches containers, volumes or backups. Secrets are only ever
- * extended: a missing per-instance manager token is minted (same backfill as
- * `instanceUpdate`); existing secret values are never changed.
+ * Also undoes a leftover backup quiesce journal (crashed manager) when one is
+ * present, under exclusive instance ownership. Never touches volumes or
+ * backups otherwise. A secrets.env without TPFWB_MANAGER_TOKEN is refused by
+ * readInstanceSecrets (no empty-token backfill).
  */
-export async function instanceRepair(deps: ActionDeps, instanceId: string): Promise<RepairOutcome> {
+export async function instanceRepair(
+  deps: ActionDeps,
+  instanceId: string,
+  opts: RepairOptions = {},
+): Promise<RepairOutcome> {
+  try {
+    return await withInstanceOwnership(
+      deps.root,
+      instanceId,
+      { heldByOperationId: opts.heldByOperationId, operationId: opts.operationId },
+      async (operationId) => instanceRepairOwned(deps, instanceId, operationId),
+    );
+  } catch (err) {
+    if (err instanceof InstanceLockedError) {
+      throw new Error(
+        `Refusing to repair "${instanceId}": ${err.message} ` +
+          'Wait for that operation to finish. --force cannot undo a live operation.',
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+}
+
+async function instanceRepairOwned(
+  deps: ActionDeps,
+  instanceId: string,
+  operationId: string,
+): Promise<RepairOutcome> {
   const store = new ManifestStore(instanceId, deps.root);
   const paths = instancePaths(instanceId, deps.root);
   const invStore = new InventoryStore(deps.root);
   const notes: string[] = [];
   const now = deps.now?.() ?? new Date().toISOString();
+
+  const quiesce = await recoverInterruptedQuiesce(deps, instanceId, { heldByOperationId: operationId });
+  notes.push(...quiesce.notes);
 
   const dirExists = await stat(paths.dir)
     .then((s) => s.isDirectory())
@@ -279,8 +325,15 @@ export async function instanceRepair(deps: ActionDeps, instanceId: string): Prom
       notes.push('Manifest is valid; re-registered the instance in the server inventory.');
       return { repaired: true, source: 'intact', manifestPath: store.path, notes };
     }
-    notes.push('Manifest and inventory are consistent; nothing to repair.');
-    return { repaired: false, source: 'intact', manifestPath: store.path, notes };
+    if (!quiesce.recovered) {
+      notes.push('Manifest and inventory are consistent; nothing to repair.');
+    }
+    return {
+      repaired: quiesce.recovered,
+      source: 'intact',
+      manifestPath: store.path,
+      notes,
+    };
   }
 
   // 2. Newest backup snapshot wins: it is a validated, full-fidelity copy.

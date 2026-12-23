@@ -27,14 +27,27 @@ import { instanceFrontendUpdate, instanceMobilePreviewUpdate, instanceUpdate } f
 // CMS <-> Manager update loop (consume backend-requested operations)
 // ---------------------------------------------------------------------------
 
+/** Ownership already held by the web operation runner (CMS poller / GUI). */
+export interface OperationOwnershipOptions {
+  heldByOperationId?: string;
+  operationId?: string;
+}
+
 /**
  * Builds the executor that the operations consumer runs for an approved update.
  * It reuses the same resolve+execute machinery as {@link instanceUpdate} and
  * streams coarse lifecycle phases back through `phase(...)`. A blocked /
  * up-to-date plan is surfaced as a failed report so the loop writes it back
  * instead of silently doing nothing.
+ *
+ * When the caller already holds the per-instance lock (web poller), pass
+ * `heldByOperationId` so the core update's pre-update backup nests under that
+ * lock instead of refusing itself.
  */
-export function buildOperationExecutor(deps: ActionDeps): OperationExecutor {
+export function buildOperationExecutor(
+  deps: ActionDeps,
+  ownership: OperationOwnershipOptions = {},
+): OperationExecutor {
   return async (approved, op, phase) => {
     if (op.kind === 'frontend') {
       return executeFrontendOperation(deps, approved, op, phase);
@@ -49,6 +62,8 @@ export function buildOperationExecutor(deps: ActionDeps): OperationExecutor {
     const res = await instanceUpdate(deps, approved.instanceId, {
       target: op.targetVersion,
       acceptMigrationRisk: op.acceptedMigrationRisk,
+      ...(ownership.heldByOperationId ? { heldByOperationId: ownership.heldByOperationId } : {}),
+      ...(ownership.operationId ? { operationId: ownership.operationId } : {}),
     });
 
     if (!res.executed || !res.report) {
@@ -173,12 +188,13 @@ export async function processInstanceOperations(
   deps: ActionDeps,
   instanceId: string,
   client: BackendOperationsClient,
+  ownership: OperationOwnershipOptions = {},
 ): Promise<ProcessOutcome> {
   const manifest = await readManifestFriendly(deps, instanceId);
   return processNextOperation({
     trustedInstanceId: manifest.instanceId,
     client,
-    execute: buildOperationExecutor(deps),
+    execute: buildOperationExecutor(deps, ownership),
     ...(deps.now ? { now: deps.now } : {}),
   });
 }
@@ -199,12 +215,13 @@ export async function drainInstanceOperations(
     progressPercent: number,
     detail?: string,
   ) => void | Promise<void>,
+  ownership: OperationOwnershipOptions = {},
 ): Promise<ProcessOutcome[]> {
   const manifest = await readManifestFriendly(deps, instanceId);
   return drainOperations({
     trustedInstanceId: manifest.instanceId,
     client,
-    execute: buildOperationExecutor(deps),
+    execute: buildOperationExecutor(deps, ownership),
     ...(deps.now ? { now: deps.now } : {}),
     ...(onPhase ? { onPhase } : {}),
   });
