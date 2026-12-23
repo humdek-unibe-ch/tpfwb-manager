@@ -9,3 +9,4 @@ export * from './readme.js';
 export * from './remove.js';
 export * from './enable.js';
 export * from './secrets.js';
+export * from './operation-locks.js';

@@ -19,10 +19,17 @@
  * bundle, so every log line / result / error passes through `@tpfwb/manager-support`
  * redaction before touching disk.
  */
-import { mkdir, readdir, readFile, rename, rm, writeFile, appendFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rename, writeFile, appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { redactObject, redactString } from '@tpfwb/manager-support';
+import {
+  InstanceLockedError,
+  InstanceLocks,
+  managerStateDir,
+} from '@tpfwb/manager-instances';
+
+export { InstanceLockedError, InstanceLocks, managerStateDir };
 
 export type OperationKind =
   | 'instance_create'
@@ -92,10 +99,6 @@ export interface AuditEntry {
   sourceIp: string | null;
   result: 'started' | 'succeeded' | 'failed' | 'denied';
   detail?: string;
-}
-
-export function managerStateDir(root: string): string {
-  return path.join(root, 'manager');
 }
 
 const MAX_LOG_LINES = 2000;
@@ -331,122 +334,6 @@ export class AuditLog {
       }
     }
     return out.reverse();
-  }
-}
-
-export class InstanceLockedError extends Error {
-  constructor(
-    public readonly instanceId: string,
-    public readonly holder: { operationId: string; acquiredAt: string },
-  ) {
-    super(
-      `Instance "${instanceId}" is busy: operation ${holder.operationId} has been running since ${holder.acquiredAt}. ` +
-        'One mutating operation per instance at a time.',
-    );
-    this.name = 'InstanceLockedError';
-  }
-}
-
-interface LockFilePayload {
-  operationId: string;
-  pid: number;
-  acquiredAt: string;
-}
-
-/**
- * Per-instance mutating-operation lock, backed by exclusive-create lockfiles.
- * Stale locks (their pid no longer alive) are stolen with a log trail; locks
- * from the CURRENT process are never considered stale.
- */
-export class InstanceLocks {
-  private readonly dir: string;
-  private readonly now: () => Date;
-
-  constructor(root: string, now: () => Date = () => new Date()) {
-    this.dir = path.join(managerStateDir(root), 'locks');
-    this.now = now;
-  }
-
-  private file(instanceId: string): string {
-    // Lowercase only (mirrors the BFF route guard): uppercase ids are never
-    // produced by the CLI and on case-insensitive filesystems "A" and "a"
-    // would collide into the same lockfile.
-    if (!/^[a-z0-9][a-z0-9-]*$/.test(instanceId)) throw new Error(`Invalid instance id "${instanceId}".`);
-    return path.join(this.dir, `${instanceId}.lock`);
-  }
-
-  private async readHolder(instanceId: string): Promise<LockFilePayload | null> {
-    try {
-      return JSON.parse(await readFile(this.file(instanceId), 'utf8')) as LockFilePayload;
-    } catch {
-      return null;
-    }
-  }
-
-  private static pidAlive(pid: number): boolean {
-    try {
-      process.kill(pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  async acquire(instanceId: string, operationId: string): Promise<{ release: () => Promise<void> }> {
-    await mkdir(this.dir, { recursive: true });
-    const payload: LockFilePayload = { operationId, pid: process.pid, acquiredAt: this.now().toISOString() };
-    const attempt = async (): Promise<boolean> => {
-      try {
-        await writeFile(this.file(instanceId), JSON.stringify(payload), { flag: 'wx' });
-        return true;
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
-        return false;
-      }
-    };
-
-    if (!(await attempt())) {
-      const holder = await this.readHolder(instanceId);
-      // A crashed manager leaves its lockfile behind; a lock whose pid is no
-      // longer alive cannot be protecting anything, so steal it. A lock held
-      // by THIS process is always genuinely busy.
-      const stale = holder !== null && holder.pid !== process.pid && !InstanceLocks.pidAlive(holder.pid);
-      if (!stale) {
-        throw new InstanceLockedError(instanceId, {
-          operationId: holder?.operationId ?? 'unknown',
-          acquiredAt: holder?.acquiredAt ?? 'unknown',
-        });
-      }
-      await rm(this.file(instanceId), { force: true });
-      if (!(await attempt())) {
-        const racer = await this.readHolder(instanceId);
-        throw new InstanceLockedError(instanceId, {
-          operationId: racer?.operationId ?? 'unknown',
-          acquiredAt: racer?.acquiredAt ?? 'unknown',
-        });
-      }
-    }
-
-    return {
-      release: async () => {
-        // Only remove our own lock (a stale-steal may have replaced it).
-        const current = await this.readHolder(instanceId);
-        if (current?.operationId === operationId) await rm(this.file(instanceId), { force: true });
-      },
-    };
-  }
-
-  async holder(instanceId: string): Promise<LockFilePayload | null> {
-    const holder = await this.readHolder(instanceId);
-    if (holder === null) return null;
-    // A lock whose owning process is gone is a crash leftover. Report the
-    // instance as free (acquire() steals such locks the same way) so the GUI
-    // doesn't show it busy forever, and clean the file up best-effort.
-    if (holder.pid !== process.pid && !InstanceLocks.pidAlive(holder.pid)) {
-      await rm(this.file(instanceId), { force: true });
-      return null;
-    }
-    return holder;
   }
 }
 
