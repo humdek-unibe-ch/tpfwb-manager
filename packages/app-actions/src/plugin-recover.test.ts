@@ -29,7 +29,7 @@ const manifest: InstanceManifest = {
   versions: { tpfwb: '1.4.2', backend: '1.4.2', frontend: '1.4.2', scheduler: '1.4.2', worker: '1.4.2', pluginApi: '2.1' },
   images: {
     backend: 'b', frontend: 'f', scheduler: 's', worker: 'w',
-    mysql: 'mysql:8.4', redis: 'redis:8.8', mercure: 'dunglas/mercure:0.18',
+    mysql: 'mysql:8.4', redis: 'redis:8.8', mercure: 'dunglas/mercure:v1.1.9',
   },
   routing: {
     publicFrontendUrl: 'https://website1.example.ch',

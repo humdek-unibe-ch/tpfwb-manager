@@ -81,7 +81,7 @@ export function coreRelease(version, tags, digests) {
       php: { backendImagePhpVersion: '8.5' },
       mysql: { supportedVersions: '>=8.4 <10', recommendedVersion: '8.4', recommendedImage: 'mysql:8.4', majorUpgradeRequiresManualApproval: true },
       redis: { supportedVersions: '>=8 <9', recommendedImage: 'redis:8.8' },
-      mercure: { supportedVersions: '>=0.14', recommendedImage: 'dunglas/mercure:v0.18' },
+      mercure: { supportedVersions: '>=1.1 <2', recommendedImage: 'dunglas/mercure:v1.1.9' },
     },
   };
 }

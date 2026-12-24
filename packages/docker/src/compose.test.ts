@@ -17,7 +17,7 @@ const images: InstanceImages = {
   worker: 'ghcr.io/x/worker:1.5.0@sha256:w',
   mysql: 'mysql:8.4',
   redis: 'redis:8.8',
-  mercure: 'dunglas/mercure:0.18',
+  mercure: 'dunglas/mercure:v1.1.9',
 };
 
 const prodSpec: InstanceComposeSpec = {
@@ -224,7 +224,14 @@ describe('buildInstanceCompose (production)', () => {
     // Regression: without SERVER_NAME the dunglas/mercure Caddy auto-HTTPSes
     // with a self-minted local CA and 308-redirects plain HTTP, so backend
     // publishes to http://mercure/.well-known/mercure could never succeed.
-    expect(svc(doc, 'mercure').environment).toEqual({ SERVER_NAME: ':80' });
+    expect(svc(doc, 'mercure').image).toBe('dunglas/mercure:v1.1.9');
+    expect(svc(doc, 'mercure').environment).toEqual({
+      SERVER_NAME: ':80',
+      MERCURE_TRUSTED_ISSUERS: 'https://tpfwb.internal',
+      MERCURE_EXTRA_DIRECTIVES:
+        'resource_identifier https://website1.example.ch/.well-known/mercure\n' +
+        'public_urls http://website1.example.ch http://mercure',
+    });
   });
 
   it('never inlines a raw secret value in the compose document', () => {
@@ -279,6 +286,18 @@ describe('buildInstanceCompose (local)', () => {
   it('publishes the frontend on a localhost port and includes Mailpit', () => {
     expect(svc(doc, 'frontend').ports).toEqual(['127.0.0.1:8081:3000']);
     expect(Object.keys(doc.services as object)).toContain('mailpit');
+  });
+
+  it('gives the local hub the issuer, its internal address and a cookie name for plain HTTP', () => {
+    expect(svc(doc, 'mercure').image).toBe('dunglas/mercure:v1.1.9');
+    expect(svc(doc, 'mercure').environment).toEqual({
+      SERVER_NAME: ':80',
+      MERCURE_TRUSTED_ISSUERS: 'https://tpfwb.internal',
+      MERCURE_EXTRA_DIRECTIVES:
+        'resource_identifier http://mercure/.well-known/mercure\n' +
+        'public_urls http://mercure\n' +
+        'cookie_name mercure_access_token',
+    });
   });
 
   it('keeps the Mercure hub private in local mode (BFF subscribes internally)', () => {

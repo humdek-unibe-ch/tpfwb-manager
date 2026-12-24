@@ -21,6 +21,15 @@ export const DEFAULT_SYMFONY_API_PREFIX = '/cms-api/v1';
  * which made every events subscription die with a 503.
  */
 export const INTERNAL_MERCURE_HUB_URL = 'http://mercure/.well-known/mercure';
+
+/**
+ * The hub URL subscribers use, `MERCURE_PUBLIC_URL` of the backend. The backend writes it into every hub
+ * token as `aud`, and the hub accepts a token only when that equals its `resource_identifier`, so the
+ * instance `.env` and the hub in the compose file both take it from here.
+ */
+export function publicMercureHubUrl(mode: InstanceMode, publicFrontendUrl: string): string {
+  return mode === 'production' ? `${publicFrontendUrl}/.well-known/mercure` : INTERNAL_MERCURE_HUB_URL;
+}
 /**
  * Defaults of the scheduler loop settings written to the instance `.env`. The
  * scheduler container runs the image's own loop (the backend's
@@ -246,10 +255,7 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     // for mobile apps subscribing directly). Local: there is no edge and the
     // only subscriber is the BFF on the instance network, so hand out the
     // internal hub URL — never the host's localhost:<port>.
-    MERCURE_PUBLIC_URL:
-      input.mode === 'production'
-        ? `${input.publicFrontendUrl}/.well-known/mercure`
-        : INTERNAL_MERCURE_HUB_URL,
+    MERCURE_PUBLIC_URL: publicMercureHubUrl(input.mode, input.publicFrontendUrl),
     // Public, user-facing frontend origin the backend stamps into the links it
     // emails (account validation, password reset, welcome…). Without it the
     // backend falls back to its dev default `http://localhost:3000`, so a real

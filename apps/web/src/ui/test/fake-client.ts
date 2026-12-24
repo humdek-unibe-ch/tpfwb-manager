@@ -118,7 +118,7 @@ export function fakeManifest(overrides: Partial<InstanceManifest> = {}): Instanc
       worker: 'ghcr.io/humdek-unibe-ch/tpfwb-worker:0.1.0',
       mysql: 'mysql:8.4',
       redis: 'redis:8.8',
-      mercure: 'dunglas/mercure:v0.16',
+      mercure: 'dunglas/mercure:v1.1.9',
     },
     routing: {
       publicFrontendUrl: 'https://clinic-a.example',

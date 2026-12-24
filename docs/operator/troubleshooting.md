@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-12-23
+Last verified: 2026-12-24
 Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/app-actions/src/actions/update.ts`, `packages/core/src`, `packages/docker/src`, backend `src/EventListener`, `docker/Dockerfile`, `docker/scheduler/prod-entrypoint.sh`
 
 Symptom-first triage. Start with the two diagnostics that cover most cases, then
@@ -269,10 +269,33 @@ Components reported `not_configured` are optional and not failures.
 | --- | --- |
 | database | Check `mysql` container + healthcheck; see "won't start" above. |
 | cache / redis | Check the `redis` container; confirm the instance points at it. The "Memory overcommit must be enabled" line is a host warning, not a failure — see [Redis logs "Memory overcommit must be enabled"](#redis-logs-memory-overcommit-must-be-enabled). |
-| mercure | Realtime hub; `not_configured` is fine if you don't use realtime. |
+| mercure | Realtime hub; `not_configured` is fine if you don't use realtime. Pages that no longer update by themselves: see [The realtime hub answers 401](#the-realtime-hub-answers-401). |
 | worker (messenger) | Check the `worker` container logs; it consumes `plugin_ops`. |
 | scheduler | Check the `scheduler` container logs. A current scheduler starts with `tpfwb-scheduler: due-job loop every 60s (limit=50, concurrency=4, …)`: it runs due jobs every `SCHEDULED_JOBS_TICK_SECONDS` seconds, starts a job that is due at once within about two seconds, runs up to `SCHEDULED_JOBS_CONCURRENCY` jobs together, and takes at most `SCHEDULED_JOBS_LIMIT` jobs per run (these names are in the instance environment; the limit defaults to `50` and is manager-owned). `CACHE_PREFIX_SEED` in the same file is the instance id, the Redis cache prefix. No such line means an older loop that runs jobs one after the other and ignores `SCHEDULED_JOBS_CONCURRENCY`; the manager replaces it with the next core update or change of address (saving the environment alone does not rewrite `compose.yaml`). |
 | mailer | `not_configured` means no SMTP; configure it to send mail — see [Sending email / Mailpit](#sending-email--mailpit-vs-a-real-smtp-relay). |
+
+## The realtime hub answers 401
+
+Open pages stop updating by themselves, `/api/auth/events` answers 401, or the
+backend logs `Unauthorized` when it publishes. The hub refuses the token the
+backend made. It accepts a token only when all of these agree:
+
+| Backend | Hub (`mercure` in `compose.yaml`) |
+| --- | --- |
+| `MERCURE_JWT_SECRET` in `secrets/secrets.env` | `MERCURE_PUBLISHER_JWT_KEY` and `MERCURE_SUBSCRIBER_JWT_KEY` in the same file |
+| `MERCURE_PUBLIC_URL` in `.env` | `resource_identifier` in `MERCURE_EXTRA_DIRECTIVES` |
+| fixed: `https://tpfwb.internal` | `MERCURE_TRUSTED_ISSUERS` |
+
+The manager writes all of them. They differ after a change by hand, or while a
+container still runs with old values: undo the change, then run
+`docker compose up -d` in the instance directory. To change the address of the
+site use **Change address…**, which writes both sides
+([domains and ports](domains-and-ports.md)). A token also expires: when the
+clock of the server is wrong, every token looks expired.
+
+A **421** instead of a 401 means the hub was called under an address that is not
+in its `public_urls` line (the domain of the instance, or `mercure` inside the
+instance network).
 
 ## Sending email / Mailpit vs a real SMTP relay
 

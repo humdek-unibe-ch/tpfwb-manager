@@ -431,7 +431,7 @@ describe('release smoke (offline, signed fixture registry)', () => {
       runtime: {
         mysql: { supportedVersions: '>=8.0', recommendedImage: 'mysql:9.0', majorUpgradeRequiresManualApproval: true },
         redis: { supportedVersions: '>=8.0', recommendedImage: 'redis:8.8' },
-        mercure: { supportedVersions: '>=0.18', recommendedImage: 'dunglas/mercure:v0.18' },
+        mercure: { supportedVersions: '>=1.1 <2', recommendedImage: 'dunglas/mercure:v1.1.9' },
       },
     });
     await serverInit(d, { serverId: 'srv-smoke', mode: 'production', letsencryptEmail: 'ops@example.ch' });
