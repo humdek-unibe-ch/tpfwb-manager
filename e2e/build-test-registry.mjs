@@ -72,16 +72,16 @@ export function coreRelease(version, tags, digests) {
     releasedAt: '2026-06-09T00:00:00Z',
     minimumDirectUpgradeFrom: '0.1.0',
     pluginApiVersion: '0.1.0',
-    backend: { image: tags.backend, digest: digests.backend, phpVersion: '8.4' },
+    backend: { image: tags.backend, digest: digests.backend, phpVersion: '8.5' },
     worker: { image: tags.worker, digest: digests.worker },
     scheduler: { image: tags.scheduler, digest: digests.scheduler },
     frontendCompatibility: { requiredFrontendRange: COMPAT_RANGE },
     database: { migrationRange: 'e2e', destructive: false, requiresBackup: true, manualConfirmationRequired: false },
     runtime: {
-      php: { backendImagePhpVersion: '8.4' },
-      mysql: { supportedVersions: '>=8.0 <9', recommendedVersion: '8.4', recommendedImage: 'mysql:8.4', majorUpgradeRequiresManualApproval: true },
-      redis: { supportedVersions: '>=7 <8', recommendedImage: 'redis:7.2' },
-      mercure: { supportedVersions: '>=0.14', recommendedImage: 'dunglas/mercure:v0.18' },
+      php: { backendImagePhpVersion: '8.5' },
+      mysql: { supportedVersions: '>=8.4 <10', recommendedVersion: '8.4', recommendedImage: 'mysql:8.4', majorUpgradeRequiresManualApproval: true },
+      redis: { supportedVersions: '>=8 <9', recommendedImage: 'redis:8.8' },
+      mercure: { supportedVersions: '>=1.1 <2', recommendedImage: 'dunglas/mercure:v1.1.9' },
     },
   };
 }
@@ -112,6 +112,30 @@ export function serviceRelease(kind, svc, version, image, digest) {
 
 export function ref(svc, version) {
   return { id: `tpfwb-${svc}-${version}`, version, channel: 'test', releaseUrl: `releases/${svc}/tpfwb-${svc}-${version}.json` };
+}
+
+/**
+ * The registry index `buildTestRegistry` writes: both test-channel versions of
+ * core, frontend, scheduler and worker, an empty mobile-preview list, and the
+ * one placeholder plugin. `mobilePreview` is required by the manager schema.
+ */
+export function registryIndex(versions, baseUrl) {
+  return {
+    schemaVersion: '1.0',
+    requiresManager: '>=0.1.0 <2.0.0',
+    publishedAt: '2026-06-09T00:00:00Z',
+    baseUrl,
+    publisher: { name: 'tpfwb-e2e', url: 'http://127.0.0.1' },
+    trustedKeysUrl: 'keys/trusted-keys.json',
+    core: versions.map((v) => ref('core', v)),
+    frontend: versions.map((v) => ref('frontend', v)),
+    scheduler: versions.map((v) => ref('scheduler', v)),
+    worker: versions.map((v) => ref('worker', v)),
+    mobilePreview: [],
+    plugins: [
+      { id: TEST_PLUGIN.id, version: TEST_PLUGIN.version, channel: 'test', releaseUrl: `releases/plugins/${TEST_PLUGIN.id}-${TEST_PLUGIN.version}.json` },
+    ],
+  };
 }
 
 /** Identity of the dev-signed placeholder plugin published on the test channel. */
@@ -198,22 +222,7 @@ export function buildTestRegistry(opts) {
     security: sign(pluginRelease),
   });
 
-  const registry = {
-    schemaVersion: '1.0',
-    requiresManager: '>=0.1.0 <2.0.0',
-    publishedAt: '2026-06-09T00:00:00Z',
-    baseUrl: opts.baseUrl ?? 'http://127.0.0.1/',
-    publisher: { name: 'tpfwb-e2e', url: 'http://127.0.0.1' },
-    trustedKeysUrl: 'keys/trusted-keys.json',
-    core: versions.map((v) => ref('core', v)),
-    frontend: versions.map((v) => ref('frontend', v)),
-    scheduler: versions.map((v) => ref('scheduler', v)),
-    worker: versions.map((v) => ref('worker', v)),
-    plugins: [
-      { id: pluginId, version: pluginVersion, channel: 'test', releaseUrl: `releases/plugins/${pluginId}-${pluginVersion}.json` },
-    ],
-  };
-  writeJson(path.join(outDir, 'registry.json'), registry);
+  writeJson(path.join(outDir, 'registry.json'), registryIndex(versions, opts.baseUrl ?? 'http://127.0.0.1/'));
 
   const kp = devKeyPair();
   const trustedKeysPath = path.join(outDir, 'keys', 'trusted-keys.json');

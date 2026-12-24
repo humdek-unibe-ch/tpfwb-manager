@@ -759,7 +759,7 @@ export async function listInstanceBackups(deps: ActionDeps, instanceId: string):
   const paths = instancePaths(instanceId, deps.root);
   const entries: BackupDirEntry[] = [];
   const skipped: { name: string; reason: string }[] = [];
-  let names: string[] = [];
+  let names: string[];
   try {
     names = (await readdir(paths.backupsDir, { withFileTypes: true })).filter((d) => d.isDirectory()).map((d) => d.name);
   } catch {

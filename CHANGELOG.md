@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `package-audit` fails a pull request on a high or critical hole in a shipped package; updates arrive as one pull request a week (D373)
+- A new instance uses Mercure `1.1.9`; its hub gets the trusted issuer, the resource identifier (`MERCURE_PUBLIC_URL`) and the addresses it answers on (D375)
+- Packages raised to their newest versions that resolve, with TypeScript `6.0.3` (F799)
+- A new instance uses Redis `8.8` (D375)
+- Instance `.env` writes `SYMFONY_TRUSTED_HOSTS` for `backend`, `localhost`, `127.0.0.1` and, in production, the public domain (F741); operators can override the value
+- The install-test registry writes `mobilePreview: []` and a fast test checks the whole index (F800)
+- GitHub Actions are pinned to exact commits; the install-test workflow also runs when `e2e/**` changes, and its nightly cron is `23 3 * * *`
 - A new instance no longer gets an empty plugins folder (F73)
 - MySQL starts without --log-bin-trust-function-creators: no migration creates a stored routine (F771)
 - Backups of an active instance use maintenance mode and pause worker and scheduler, or stop backend, worker and scheduler when the backend does not answer; `--online` and the web **Online** option take an online backup; scheduled backups stay online

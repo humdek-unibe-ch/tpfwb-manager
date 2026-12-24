@@ -21,6 +21,10 @@ import {
   type InstanceMode,
   type InstanceResourceConfig,
 } from '@tpfwb/manager-schemas';
+import { publicMercureHubUrl } from './env.js';
+
+/** Who signs the hub tokens: `SubscriberTokenFactory::ISSUER` of the backend. */
+const MERCURE_TOKEN_ISSUER = 'https://tpfwb.internal';
 
 export const DEFAULT_PROXY_NETWORK = 'tpfwb_proxy';
 const DEFAULT_LOG_MAX_SIZE_MB = 10;
@@ -307,10 +311,25 @@ export function buildInstanceCompose(spec: InstanceComposeSpec): ComposeDocument
   // over the instance network).
   const mercureNetworks = spec.mode === 'production' ? ['instance', proxyNetwork] : ['instance'];
   const mercure = baseService(spec.images.mercure, mercureNetworks, spec.resources, SECRET_AWARE_ENV);
-  mercure.environment = { SERVER_NAME: ':80' };
-  if (spec.mode === 'production') {
+  // The hub takes a token only from this issuer and only when its `aud` is the
+  // `resource_identifier`. It sees plain HTTP in both modes, so `public_urls`
+  // names the `http://` addresses it is called at (the backend's publishes, and
+  // behind Traefik the domain); any other host gets a 421. Local mode has no
+  // HTTPS, where a browser drops a `__Secure-` cookie: its name has no prefix.
+  const hubEnvironment = (publicFrontendUrl: string, directives: string[]): Record<string, string> => ({
+    SERVER_NAME: ':80',
+    MERCURE_TRUSTED_ISSUERS: MERCURE_TOKEN_ISSUER,
+    MERCURE_EXTRA_DIRECTIVES: [
+      `resource_identifier ${publicMercureHubUrl(spec.mode, publicFrontendUrl)}`,
+      ...directives,
+    ].join('\n'),
+  });
+  if (spec.mode === 'local') {
+    mercure.environment = hubEnvironment('', ['public_urls http://mercure', 'cookie_name mercure_access_token']);
+  } else {
     const domain = spec.domain;
     if (!domain) throw new Error('Production compose requires a domain.');
+    mercure.environment = hubEnvironment(`https://${domain}`, [`public_urls http://${domain} http://mercure`]);
     mercure.labels = [
       'traefik.enable=true',
       `traefik.docker.network=${proxyNetwork}`,

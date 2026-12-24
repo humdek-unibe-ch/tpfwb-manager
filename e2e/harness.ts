@@ -178,6 +178,12 @@ async function dumpBackendDiagnostics(context: string): Promise<void> {
         'exec', name, 'sh', '-c', 'tail -n 30 var/log/prod.log 2>/dev/null || echo "(no prod.log)"',
       ]).catch((err) => ({ stdout: `(exec failed: ${err instanceof Error ? err.message : String(err)})` }));
       console.error(`--- [${context}] ${name} var/log/prod.log (tail) ---\n${log.stdout}`);
+      const dockerLog = await execFileAsync('docker', ['logs', '--tail', '80', name]).catch((err) => ({
+        stdout: '',
+        stderr: `(docker logs failed: ${err instanceof Error ? err.message : String(err)})`,
+      }));
+      const combined = `${dockerLog.stdout}${dockerLog.stderr}`.trim() || '(empty docker logs)';
+      console.error(`--- [${context}] ${name} docker logs (tail) ---\n${combined}`);
     }
   } catch (err) {
     console.error(`--- [${context}] diagnostics unavailable: ${err instanceof Error ? err.message : String(err)}`);

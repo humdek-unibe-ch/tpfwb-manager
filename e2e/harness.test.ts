@@ -28,6 +28,7 @@ import {
   devKeyPair,
   frontendRelease,
   ref,
+  registryIndex,
   serviceRelease,
   sign,
   testPluginRelease,
@@ -102,6 +103,15 @@ describe('e2e harness: test-registry release builders match the manager schemas'
     const result = validateRegistryIndex(index);
     expect(result.valid).toBe(true);
     expect(result.value?.plugins?.[0]?.id).toBe(TEST_PLUGIN.id);
+  });
+
+  it('the whole test index is valid', () => {
+    const index = registryIndex(['0.1.0', '0.1.1'], 'http://127.0.0.1/');
+    const result = validateRegistryIndex(index);
+    expect(result.valid).toBe(true);
+    expect(index.mobilePreview).toEqual([]);
+    const { mobilePreview: _removed, ...withoutPreview } = index;
+    expect(validateRegistryIndex(withoutPreview).valid).toBe(false);
   });
 
   it('dev-signs the plugin release so the unified verification chain accepts it (and tampering breaks it)', () => {

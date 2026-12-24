@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `1.4.7+`)
-Last verified: 2026-12-22
+Last verified: 2026-12-23
 Source of truth: `packages/docker/src/env.ts`, `apps/web/src/server.ts`, `apps/web/src/instances.ts`, `apps/web/src/jobs.ts`, `apps/web/src/instances/adapter.ts`, `apps/web/src/poller.ts`, `apps/web/src/ui/features/manager/`, `apps/web/src/ui/lib/manager-events.ts`
 
 The web UI is **one operations console** that manages the full instance
@@ -205,6 +205,13 @@ manager version + self-update status, and the **Instances** section.
   see the visitor. The backend publishes no port, so nothing outside the
   instance network reaches it. An operator who puts another proxy in front
   of the instance can set a tighter or different range here.
+  `SYMFONY_TRUSTED_HOSTS` is editable here too: it is the regular expression
+  Symfony matches against the request `Host`. A production instance writes
+  `^(backend|localhost|127\.0\.0\.1|<domain with escaped dots>)$`; a local
+  instance writes `^(backend|localhost|127\.0\.0\.1)$`. The frontend BFF calls
+  the backend as `http://backend`; in-container checks use `localhost` and
+  `127.0.0.1`; a production instance is also reached by its public domain. An
+  operator can override the value.
   The **scheduler loop** is editable too (manager 1.8.0 and later):
   `SCHEDULED_JOBS_TICK_SECONDS` (the longest pause between two checks for due
   jobs, default `60`) and `SCHEDULED_JOBS_CONCURRENCY` (how many due jobs run at

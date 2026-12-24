@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Humdek, University of Bern
+# SPDX-License-Identifier: MPL-2.0
+#
+# One pull request a week with every update of this repository (D373). Nothing merges
+# by itself: who merges it, and in which order, is in tpfwb-backend
+# docs/developer/branch-merge-order.md ("The weekly update").
+
+version: 2
+
+multi-ecosystem-groups:
+  weekly:
+    schedule: { interval: weekly, day: monday, time: "05:00", timezone: Europe/Zurich }
+
+updates:
+  - package-ecosystem: npm
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: weekly
+    ignore:
+      - { dependency-name: "typescript", versions: [">=6.1.0"] } # until typescript-eslint accepts it
+
+  - package-ecosystem: docker
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: weekly
+    ignore:
+      - { dependency-name: "node", update-types: ["version-update:semver-major"] } # Node 26 (D294)
+
+  - package-ecosystem: github-actions
+    directory: /
+    patterns: ["*"]
+    multi-ecosystem-group: weekly

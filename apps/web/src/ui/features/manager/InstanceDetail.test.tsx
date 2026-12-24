@@ -57,7 +57,7 @@ describe('InstanceDetail', () => {
     expect(screen.getByText('Plugin API')).toBeInTheDocument();
     expect(screen.getByText('1.2.0')).toBeInTheDocument();
     expect(screen.getByText('mysql:8.4')).toBeInTheDocument();
-    expect(screen.getByText('dunglas/mercure:v0.16')).toBeInTheDocument();
+    expect(screen.getByText('dunglas/mercure:v1.1.9')).toBeInTheDocument();
 
     // Installed plugins card lists each plugin id + version.
     expect(screen.getByText('Installed plugins')).toBeInTheDocument();

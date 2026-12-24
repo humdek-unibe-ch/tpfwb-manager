@@ -523,24 +523,24 @@ describe('executeUpdate', () => {
   });
 
   it('resolves runtime images from the target core, falling back to current images', () => {
-    const current = { mysql: 'mysql:8.4', redis: 'redis:7.2', mercure: 'dunglas/mercure:0.18' };
+    const current = { mysql: 'mysql:8.4', redis: 'redis:8.8', mercure: 'dunglas/mercure:v1.1.9' };
     // No runtime policy -> keep current images.
     expect(resolveTargetRuntimeImages(undefined, current)).toEqual(current);
     // Policy present -> use its recommended images.
     const runtime: RuntimeServicePolicy = {
       mysql: { supportedVersions: '>=8.0.0 <10.0.0', recommendedImage: 'mysql:9.0' },
-      redis: { supportedVersions: '>=7.0.0 <8.0.0', recommendedImage: 'redis:7.4' },
-      mercure: { supportedVersions: '>=0.15.0 <1.0.0', recommendedImage: 'dunglas/mercure:0.18' },
+      redis: { supportedVersions: '>=8.0.0 <9.0.0', recommendedImage: 'redis:8.9' },
+      mercure: { supportedVersions: '>=1.1 <2', recommendedImage: 'dunglas/mercure:v1.1.9' },
     };
     expect(resolveTargetRuntimeImages(runtime, current)).toEqual({
-      mysql: 'mysql:9.0', redis: 'redis:7.4', mercure: 'dunglas/mercure:0.18',
+      mysql: 'mysql:9.0', redis: 'redis:8.9', mercure: 'dunglas/mercure:v1.1.9',
     });
   });
 
   it('parses the major version from an image reference', () => {
     expect(imageMajor('mysql:8.4')).toBe(8);
     expect(imageMajor('mysql:9.0.1')).toBe(9);
-    expect(imageMajor('dunglas/mercure:0.18')).toBe(0);
+    expect(imageMajor('dunglas/mercure:1.1.9')).toBe(1);
     expect(imageMajor('mysql:8.4@sha256:abc')).toBe(8);
     expect(imageMajor('mysql')).toBeNull();
   });
@@ -548,8 +548,8 @@ describe('executeUpdate', () => {
   it('flags a MySQL major upgrade only when the policy requires approval', () => {
     const requireApproval: RuntimeServicePolicy = {
       mysql: { supportedVersions: '>=8.0.0 <10.0.0', recommendedImage: 'mysql:9.0', majorUpgradeRequiresManualApproval: true },
-      redis: { supportedVersions: '*', recommendedImage: 'redis:7.2' },
-      mercure: { supportedVersions: '*', recommendedImage: 'dunglas/mercure:0.18' },
+      redis: { supportedVersions: '*', recommendedImage: 'redis:8.8' },
+      mercure: { supportedVersions: '*', recommendedImage: 'dunglas/mercure:v1.1.9' },
     };
     const major = evaluateMysqlMajorUpgrade(requireApproval, 'mysql:8.4', 'mysql:9.0');
     expect(major).toMatchObject({ isMajorUpgrade: true, requiresApproval: true, fromMajor: 8, toMajor: 9 });

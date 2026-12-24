@@ -10,7 +10,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "dependencies": {
-    "commander": "^12.1.0",
-    "yaml": "^2.6.1"
+    "commander": "^15.1.0",
+    "yaml": "^2.9.1"
   }
 }

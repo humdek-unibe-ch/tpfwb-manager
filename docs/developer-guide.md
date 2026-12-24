@@ -3,7 +3,7 @@
 Audience: Developers
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0`)
-Last verified: 2026-12-08
+Last verified: 2026-12-23
 Source of truth: `package.json`, `apps/`, `packages/`, `AGENTS.md`, `eslint.config.mjs`
 
 Read [`AGENTS.md`](../AGENTS.md) first — it is the binding contract for this
@@ -11,7 +11,7 @@ repository. This guide is the practical companion.
 
 ## Prerequisites
 
-- **Node.js >= 22** (manager tooling).
+- **Node.js >= 26** (manager tooling).
 - **Docker Engine + Docker Compose v2** — only needed to actually install/run
   instances. The test suite does **not** need Docker.
 
@@ -79,6 +79,32 @@ The suite follows the canonical TPF Workbench testing rules (see `AGENTS.md`):
 
 Run everything with `npm test`; scope while iterating with
 `npx vitest run <path>` or `npx vitest run apps/web/src/ui`.
+
+### The install test
+
+The real Docker journey is `e2e/docker-e2e.test.ts` (11 tests). It is skipped
+unless `TPFWB_MANAGER_E2E=1`. From this repository:
+
+```powershell
+$env:TPFWB_MANAGER_E2E='1'; npm run e2e
+```
+
+It builds four `:e2e` images from the sibling backend and frontend checkouts
+(`e2e/build-images.mjs`), writes a signed `test`-channel registry
+(`e2e/build-test-registry.mjs`), and installs, updates, backs up, restores,
+clones and removes disposable instances. `registryIndex(versions, baseUrl)` is
+the object that registry writes: it includes `mobilePreview: []`, PHP `8.5`,
+MySQL `>=8.4 <10`, and Redis `{ supportedVersions: '>=8 <9', recommendedImage:
+'redis:8.8' }`. `e2e/harness.test.ts` ("the whole test index is valid") checks
+that index without Docker.
+
+The same journey runs in `.github/workflows/e2e-docker.yml` (workflow name
+`manager-e2e-docker`). It is off the pull-request gate. It runs on
+`workflow_dispatch`, on a `push` that changes that workflow file or `e2e/**`,
+and on the nightly schedule `23 3 * * *` (03:23 UTC).
+
+Every external GitHub Action in `.github/workflows/` is named by its exact
+commit, with the version in a comment (`action@<commit> # <version>`).
 
 ### What every change must ship
 

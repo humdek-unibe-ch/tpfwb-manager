@@ -64,7 +64,7 @@ async function collectDeclaredDeps(): Promise<Set<string>> {
   add(rootPkg);
   for (const group of ['packages', 'apps']) {
     const dir = path.join(root, group);
-    let entries: string[] = [];
+    let entries: string[];
     try {
       entries = await readdir(dir);
     } catch {

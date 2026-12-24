@@ -1,0 +1,37 @@
+# SPDX-FileCopyrightText: 2026 Humdek, University of Bern
+# SPDX-License-Identifier: MPL-2.0
+#
+# Security gate (D373): a high or critical hole in a package we ship turns the pull
+# request red. The check has one home, the composite action in tpfwb-shared. It also
+# runs every night on main, because a hole can become known without a change here.
+#
+# Red? Update the package. Only when no fix exists and our code does not reach the
+# hole, add an entry (id, package, reason, until: at most 90 days away) to
+# .github/audit-exceptions.json. See tpfwb-backend docs/developer/branch-merge-order.md.
+
+name: package-audit
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '41 4 * * *'
+
+permissions:
+  contents: read
+
+jobs:
+  package-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+      - name: npm packages
+        uses: humdek-unibe-ch/tpfwb-shared/.github/actions/package-audit@96a525bd228d12c0f752a08eca603f8c2f8a068c # after 0.1.11
+        with:
+          manager: npm
+          directory: '.'

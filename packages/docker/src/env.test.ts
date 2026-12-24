@@ -204,6 +204,27 @@ describe('plugin trust env (verification chain, security)', () => {
   });
 });
 
+describe('trusted hosts (Host header, F741)', () => {
+  it('trusts the names the backend is reached by', () => {
+    expect(buildInstanceEnv(input).SYMFONY_TRUSTED_HOSTS).toBe(
+      '^(backend|localhost|127\\.0\\.0\\.1|website1\\.example\\.ch)$',
+    );
+    expect(
+      buildInstanceEnv({ ...input, mode: 'local', publicFrontendUrl: 'http://localhost:9123' })
+        .SYMFONY_TRUSTED_HOSTS,
+    ).toBe('^(backend|localhost|127\\.0\\.0\\.1)$');
+  });
+
+  it('lets the operator override the trusted hosts', () => {
+    const env = buildInstanceEnv({
+      ...input,
+      envOverrides: { SYMFONY_TRUSTED_HOSTS: '^backend$' },
+    });
+    expect(env.SYMFONY_TRUSTED_HOSTS).toBe('^backend$');
+    expect(MANAGER_CONTROLLED_ENV_KEYS).not.toContain('SYMFONY_TRUSTED_HOSTS');
+  });
+});
+
 describe('trusted proxies (per-address sign-in limit, F523)', () => {
   const privateRanges = '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16';
 

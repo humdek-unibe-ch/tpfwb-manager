@@ -270,7 +270,7 @@ export async function importDatabaseWithRetry(deps: ActionDeps, instanceDir: str
   throw new Error(`Database import failed after ${attempts} attempts: ${errMessage(lastErr)}`);
 }
 
-export const DEFAULT_SERVICE_IMAGES = { mysql: 'mysql:8.4', redis: 'redis:7.2', mercure: 'dunglas/mercure:v0.18' };
+export const DEFAULT_SERVICE_IMAGES = { mysql: 'mysql:8.4', redis: 'redis:8.8', mercure: 'dunglas/mercure:v1.1.9' };
 
 /**
  * `mysqldump` of every APPLICATION database, run inside the instance's mysql
@@ -327,6 +327,7 @@ export async function readManifestFriendly(deps: ActionDeps, instanceId: string)
           ? `Known instances: ${known.join(', ')}.`
           : 'No instances are registered on this server.') +
         ` If the instance's files exist but its manifest is missing or damaged, run: tpfwb-manager instance repair ${instanceId}`,
+      { cause: err },
     );
   }
 }

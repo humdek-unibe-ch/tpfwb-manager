@@ -103,7 +103,7 @@ export function OperationsConsole({ client, onSignOut }: OperationsConsoleProps)
   const autoOpenedWizard = useRef(false);
   useEffect(() => {
     if (autoOpenedWizard.current) return;
-    if (instancesQuery.data && instancesQuery.data.length === 0) {
+    if (instancesQuery.data?.length === 0) {
       autoOpenedWizard.current = true;
       void navigate(CREATE_INSTANCE_ROUTE);
     }

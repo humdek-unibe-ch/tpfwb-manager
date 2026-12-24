@@ -73,8 +73,8 @@ function installInput(mode: 'production' | 'local') {
     frontend,
     services: {
       mysql: { image: 'mysql:8.4', digest: 'sha256:m' },
-      redis: { image: 'redis:7.2', digest: 'sha256:r' },
-      mercure: { image: 'dunglas/mercure:0.18', digest: 'sha256:me' },
+      redis: { image: 'redis:8.8', digest: 'sha256:r' },
+      mercure: { image: 'dunglas/mercure:v1.1.9', digest: 'sha256:me' },
     },
     createdAt: '2026-06-05T10:00:00Z',
   };

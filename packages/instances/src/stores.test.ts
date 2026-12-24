@@ -40,8 +40,8 @@ const manifest: InstanceManifest = {
     scheduler: 's',
     worker: 'w',
     mysql: 'mysql:8.4',
-    redis: 'redis:7.2',
-    mercure: 'dunglas/mercure:0.18',
+    redis: 'redis:8.8',
+    mercure: 'dunglas/mercure:v1.1.9',
   },
   routing: {
     publicFrontendUrl: 'https://website1.example.ch',

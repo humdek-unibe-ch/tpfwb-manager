@@ -21,6 +21,15 @@ export const DEFAULT_SYMFONY_API_PREFIX = '/cms-api/v1';
  * which made every events subscription die with a 503.
  */
 export const INTERNAL_MERCURE_HUB_URL = 'http://mercure/.well-known/mercure';
+
+/**
+ * The hub URL subscribers use, `MERCURE_PUBLIC_URL` of the backend. The backend writes it into every hub
+ * token as `aud`, and the hub accepts a token only when that equals its `resource_identifier`, so the
+ * instance `.env` and the hub in the compose file both take it from here.
+ */
+export function publicMercureHubUrl(mode: InstanceMode, publicFrontendUrl: string): string {
+  return mode === 'production' ? `${publicFrontendUrl}/.well-known/mercure` : INTERNAL_MERCURE_HUB_URL;
+}
 /**
  * Defaults of the scheduler loop settings written to the instance `.env`. The
  * scheduler container runs the image's own loop (the backend's
@@ -159,10 +168,30 @@ const LOCALHOST_ORIGIN_PATTERN = 'https?://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?
  * The value is single-quoted so neither compose's `${…}` interpolation nor
  * Symfony dotenv eats the trailing `$` anchor.
  */
+/**
+ * Host names Symfony accepts on incoming requests. Always the compose service
+ * name and the two loopback names used by health checks. Production also
+ * trusts the instance's public hostname, with dots escaped for the regex.
+ */
+function trustedHostsValue(input: InstanceEnvInput): string {
+  const names = ['backend', 'localhost', '127\\.0\\.0\\.1'];
+  if (input.mode === 'production') {
+    try {
+      const host = new URL(input.publicFrontendUrl).hostname;
+      if (host && host !== 'localhost' && host !== '127.0.0.1') {
+        names.push(escapeRegExp(host));
+      }
+    } catch {
+      // An unreadable public URL leaves only the internal names.
+    }
+  }
+  return `^(${names.join('|')})$`;
+}
+
 function corsAllowOriginValue(input: InstanceEnvInput): string {
   const alternatives = [LOCALHOST_ORIGIN_PATTERN];
   if (input.mode === 'production') {
-    let origin: string | null = null;
+    let origin: string | null;
     try {
       origin = new URL(input.publicFrontendUrl).origin;
     } catch {
@@ -226,10 +255,7 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     // for mobile apps subscribing directly). Local: there is no edge and the
     // only subscriber is the BFF on the instance network, so hand out the
     // internal hub URL — never the host's localhost:<port>.
-    MERCURE_PUBLIC_URL:
-      input.mode === 'production'
-        ? `${input.publicFrontendUrl}/.well-known/mercure`
-        : INTERNAL_MERCURE_HUB_URL,
+    MERCURE_PUBLIC_URL: publicMercureHubUrl(input.mode, input.publicFrontendUrl),
     // Public, user-facing frontend origin the backend stamps into the links it
     // emails (account validation, password reset, welcome…). Without it the
     // backend falls back to its dev default `http://localhost:3000`, so a real
@@ -285,6 +311,11 @@ export function buildInstanceEnv(input: InstanceEnvInput): Record<string, string
     // so nothing outside the instance network reaches it. Operator overrides
     // keep working as for the other entries.
     SYMFONY_TRUSTED_PROXIES: '127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16',
+    // Symfony rejects a Host header it does not trust. The frontend BFF calls
+    // the backend as `http://backend`; in-container health checks use
+    // localhost / 127.0.0.1; a production instance is also reached by its
+    // public domain. Operator overrides keep working, as for trusted proxies.
+    SYMFONY_TRUSTED_HOSTS: trustedHostsValue(input),
     // Browser traffic normally reaches the API through the frontend BFF (same
     // origin), but the backend ALSO validates the request Origin for CORS and
     // CSRF. Localhost tooling is always allowed; a production instance also

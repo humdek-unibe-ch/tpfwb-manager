@@ -148,7 +148,7 @@ const instanceManifest = {
   versions: { tpfwb: '0.1.0', backend: '0.1.0', frontend: '0.1.0', scheduler: '0.1.0', worker: '0.1.0', pluginApi: '0.1.0' },
   images: {
     backend: coreNoSec.backend.image, frontend: frontendNoSec.image, scheduler: coreNoSec.scheduler.image,
-    worker: coreNoSec.worker.image, mysql: 'mysql:8.4', redis: 'redis:7.2', mercure: 'dunglas/mercure:0.18',
+    worker: coreNoSec.worker.image, mysql: 'mysql:8.4', redis: 'redis:8.8', mercure: 'dunglas/mercure:v1.1.9',
   },
   routing: { publicFrontendUrl: 'https://website1.example.ch', browserApiPrefix: '/api', internalSymfonyUrl: 'http://backend:8080', symfonyApiPrefix: '/cms-api/v1' },
   installedPlugins: [{ id: 'survey-js', version: '0.1.0' }],
@@ -171,8 +171,8 @@ const instanceLock = {
   },
   services: {
     mysql: { image: 'mysql:8.4', digest: 'sha256:5555555555555555555555555555555555555555555555555555555555555555' },
-    redis: { image: 'redis:7.2', digest: 'sha256:6666666666666666666666666666666666666666666666666666666666666666' },
-    mercure: { image: 'dunglas/mercure:0.18', digest: 'sha256:7777777777777777777777777777777777777777777777777777777777777777' },
+    redis: { image: 'redis:8.8', digest: 'sha256:6666666666666666666666666666666666666666666666666666666666666666' },
+    mercure: { image: 'dunglas/mercure:v1.1.9', digest: 'sha256:7777777777777777777777777777777777777777777777777777777777777777' },
   },
   plugins: {
     'survey-js': {
