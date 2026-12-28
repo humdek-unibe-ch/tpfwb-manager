@@ -16,9 +16,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@mantine/core": "^9.9.1",
+    "@mantine/core": "^9.9.2",
     "@mantine/hooks": "^9.9.1",
-    "@mantine/notifications": "^9.9.1",
+    "@mantine/notifications": "^9.9.2",
     "@tpfwb/manager-auth": "*",
     "@tpfwb/manager-schemas": "*",
     "@tanstack/react-query": "^5.108.9",
@@ -39,6 +39,6 @@
     "postcss": "^8.5.35",
     "tailwind-preset-mantine": "^4.1.0",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.5"
+    "vite": "^8.4.6"
   }
 }
