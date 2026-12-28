@@ -164,8 +164,8 @@ export async function waitForBackendHealthy(backendBase: string, timeoutMs = 240
  * On-failure diagnostics: the backend formats every unexpected error as an
  * opaque 500 envelope, so a failing e2e assertion alone cannot explain WHY
  * (three CI iterations were burned on exactly this). Dump the tail of each
- * running qa-e2e backend's `var/log/prod.log` (where the real exception +
- * trace land) so the Actions log is self-explanatory. Best effort only.
+ * running qa-e2e backend container's log (where the real exception + trace
+ * land) so the Actions log is self-explanatory. Best effort only.
  */
 async function dumpBackendDiagnostics(context: string): Promise<void> {
   try {
@@ -175,10 +175,6 @@ async function dumpBackendDiagnostics(context: string): Promise<void> {
       .map((s) => s.trim())
       .filter((n) => n.includes('qa-e2e') && n.includes('backend'));
     for (const name of backends) {
-      const log = await execFileAsync('docker', [
-        'exec', name, 'sh', '-c', 'tail -n 30 var/log/prod.log 2>/dev/null || echo "(no prod.log)"',
-      ]).catch((err) => ({ stdout: `(exec failed: ${err instanceof Error ? err.message : String(err)})` }));
-      console.error(`--- [${context}] ${name} var/log/prod.log (tail) ---\n${log.stdout}`);
       const dockerLog = await execFileAsync('docker', ['logs', '--tail', '80', name]).catch((err) => ({
         stdout: '',
         stderr: `(docker logs failed: ${err instanceof Error ? err.message : String(err)})`,
