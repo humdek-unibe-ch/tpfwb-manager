@@ -9,6 +9,7 @@
 - Worker and scheduler get up to 16 minutes to finish their running work before Docker stops them (`stop_grace_period`), so a backup or update no longer cuts off a plugin install or a job (F95)
 - A backup that fails deletes its folder, so no database dump with personal data stays behind (F829)
 - Removed: `instance clone --no-preserve-versions`; it only changed the printed plan, a clone always runs the versions of its source (F830)
+- The restore guide says what to do when the server is lost, and that a backup holds no secrets (F45)
 - `package-audit` fails a pull request on a high or critical hole in a shipped package; updates arrive as one pull request a week (D373)
 - A new instance uses Mercure `1.1.9`; its hub gets the trusted issuer, the resource identifier (`MERCURE_PUBLIC_URL`) and the addresses it answers on (D375)
 - Packages raised to their newest versions that resolve, with TypeScript `6.0.3` (F799)

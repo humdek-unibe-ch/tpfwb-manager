@@ -151,6 +151,40 @@ explicitly acknowledge it:
 tpfwb-manager instance restore website1 <backupId> --disaster-recovery-import --apply
 ```
 
+## When the server is lost
+
+A backup holds **no secrets**, on purpose: whoever gets a copy of a backup does
+not get the passwords and keys of the instance. It does hold all content and
+personal data, so keep the copies in a safe place.
+
+Before it happens: copy the backup folders,
+`<root>/instances/<id>/backups/<backupId>/`, to another machine regularly. A
+backup that is only on the lost server is lost too.
+
+On the new server:
+
+1. Install the manager and prepare the server (see
+   [Install](install.md)).
+2. Install an instance with the **same id** and the **same version** as the lost
+   one. Both are in `tpfwb.instance.json` in the backup folder.
+3. Copy the backup folder into `<root>/instances/<id>/backups/`.
+4. Look at the plan, then apply it:
+
+   ```bash
+   tpfwb-manager instance restore website1 <backupId>
+   tpfwb-manager instance restore website1 <backupId> --apply
+   ```
+
+5. Check the result with `tpfwb-manager instance health website1`.
+
+Afterwards:
+
+- All content, accounts, answers and uploaded files are back.
+- Everyone signs in again, with the same password as before.
+- Enter the **secret plugin settings** (for example a licence key) and the
+  **Firebase keys** on the Push apps screen again. The key that encrypts them
+  belonged to the lost server.
+
 ## Restore modes at a glance
 
 | Mode | Identity | Secrets |

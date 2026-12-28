@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`, manages the TPF Workbench 0.x pre-release platform line)
-Last verified: 2026-06-12
+Last verified: 2026-12-24
 Source of truth: `apps/cli/src/bin.ts`, `apps/web/src/server.ts`, `packages/auth/src`
 
 Work through this **immediately after** a successful install, before you rely on
@@ -91,7 +91,9 @@ tpfwb-manager instance backup-schedule website1 --enable --time 02:00
 
 - [ ] **Copy backups off the server** (another host / object storage). A backup
       that only lives on the same box does not survive a disk failure. Backups
-      are plain directories under `<root>/instances/<id>/backups/`.
+      are plain directories under `<root>/instances/<id>/backups/`. What you do
+      with the copy is in
+      [When the server is lost](backup-restore.md#when-the-server-is-lost).
 - [ ] Check the projected disk footprint
       (`tpfwb-manager instance backup-schedule website1`) against the disk budget;
       tune the retention slots if needed.
