@@ -71,6 +71,9 @@ instance gets this waiting time when its `compose.yaml` is written again, for
 example by the next core update. An `online` backup pauses nothing and does not
 wait.
 
+A backup that fails leaves no folder behind: the database dump it had already
+written is deleted again.
+
 If the backend does not answer (a broken instance still has to be backed up
 before a repair or restore), the manager stops `backend`, `worker` and
 `scheduler` for the backup instead, starts them again, and waits up to 60 s

@@ -250,6 +250,26 @@ describe('instance lifecycle (offline)', () => {
       expect(calls).toContain('start worker scheduler');
     });
 
+    it('a failed backup leaves no dump behind and keeps the earlier backup', async () => {
+      // Regression (F829): without a manifest, retention never deleted the folder.
+      const { d } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      const good = await instanceBackup(d, 'website1');
+      const { backupsDir } = instancePaths('website1', root);
+      let dumpWasThere = false;
+      const failing: ActionDeps = {
+        ...d,
+        archiveVolume: async (_volume, outFile) => {
+          dumpWasThere = (await readFile(path.join(path.dirname(outFile), 'database.sql'), 'utf8')).length > 0;
+          throw new Error('disk full');
+        },
+      };
+
+      await expect(instanceBackup(failing, 'website1')).rejects.toThrow('disk full');
+      expect(dumpWasThere).toBe(true);
+      expect(await readdir(backupsDir)).toEqual([good.backupId]);
+    });
+
     it('reports a failed resume TOGETHER with the backup error (it used to hide the real error)', async () => {
       let breakStart = false;
       const { d } = await lifecycleDeps((args) => {
