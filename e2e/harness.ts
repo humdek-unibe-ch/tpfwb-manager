@@ -47,6 +47,7 @@ function localImageRunner(base: ComposeRunner): ComposeRunner {
       }
       return base.run(cwd, args);
     },
+    runToFile: (cwd, args, outFile) => base.runToFile(cwd, args, outFile),
   };
 }
 

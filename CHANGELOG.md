@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Backup, restore and clone work with a database dump and archives of any size: the dump, the checksums and the import no longer go through memory (F806)
 - Worker and scheduler get up to 16 minutes to finish their running work before Docker stops them (`stop_grace_period`), so a backup or update no longer cuts off a plugin install or a job (F95)
 - `package-audit` fails a pull request on a high or critical hole in a shipped package; updates arrive as one pull request a week (D373)
 - A new instance uses Mercure `1.1.9`; its hub gets the trusted issuer, the resource identifier (`MERCURE_PUBLIC_URL`) and the addresses it answers on (D375)

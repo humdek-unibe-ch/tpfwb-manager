@@ -59,6 +59,9 @@ describe('backup recovery ownership and journal I/O', () => {
           }
           return { stdout: '', stderr: '' };
         },
+        async runToFile(cwd: string, args: string[], outFile: string) {
+          await writeFile(outFile, (await this.run(cwd, args)).stdout);
+        },
       },
       archiveVolume: async (_v: string, outFile: string) => {
         await writeFile(outFile, 'archive-bytes');
@@ -169,9 +172,12 @@ describe('maintenance JSON probe contract', () => {
     return {
       root: '/tmp',
       runner: {
-        async run() {
+        async run(_cwd: string, _args: string[]) {
           if (exitThrow) throw new Error('Command failed with exit code 1');
           return { stdout, stderr: '' };
+        },
+        async runToFile(cwd: string, args: string[], outFile: string) {
+          await writeFile(outFile, (await this.run(cwd, args)).stdout);
         },
       },
     } as unknown as ActionDeps;

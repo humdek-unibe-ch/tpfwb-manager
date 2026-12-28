@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Humdek, University of Bern
 // SPDX-License-Identifier: MPL-2.0
+import { writeFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import type {
   CoreRelease,
@@ -389,6 +390,9 @@ describe('executeUpdate', () => {
       run: async (_cwd: string, args: string[]) => {
         order.push(args[0] ?? '');
         return { stdout: '', stderr: '' };
+      },
+      async runToFile(cwd: string, args: string[], outFile: string) {
+        await writeFile(outFile, (await this.run(cwd, args)).stdout);
       },
     };
     const report = await executeUpdate(approved, okPlan(), {

@@ -641,8 +641,11 @@ async function instanceBackupOwned(
 
     // 1. Database dump (mysqldump runs in the db container).
     await step('database', 'Dumping database…');
-    const { stdout: dump } = await deps.runner.run(paths.dir, ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD]);
-    await writeFile(path.join(backupDir, 'database.sql'), dump);
+    await deps.runner.runToFile(
+      paths.dir,
+      ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD],
+      path.join(backupDir, 'database.sql'),
+    );
 
     // 2. Metadata snapshots (manifest + lock + redacted env + compose copy).
     await step('metadata', 'Snapshotting manifest, lock, env & compose…');

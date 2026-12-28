@@ -303,15 +303,37 @@ describe.skipIf(!E2E_ENABLED)('manager docker e2e (TPFWB_MANAGER_E2E)', () => {
   }, 1_200_000);
 
   it('backup then restore preserves instance secrets and restores the data', async () => {
+    const sql = async (statement: string): Promise<string> => {
+      const { stdout } = await deps.runner.run(instancePaths(A, deps.root).dir, [
+        'exec',
+        '-T',
+        'mysql',
+        'sh',
+        '-lc',
+        'mysql -uroot -p"$MYSQL_ROOT_PASSWORD" "$MYSQL_DATABASE" -N -e "' + statement + '"',
+      ]);
+      return stdout;
+    };
+    // 40 rows of 1 MiB: the dump is larger than the 32 MiB that used to be the limit (F806).
+    await sql('CREATE TABLE qa_big (id INT PRIMARY KEY, body LONGTEXT)');
+    await sql(
+      'INSERT INTO qa_big WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < 40) ' +
+        "SELECT n, REPEAT('x', 1048576) FROM s",
+    );
+
     const backup = await instanceBackup(deps, A, { mode: 'maintenance' });
     expect(backup.backupId).toBeTruthy();
     expect(backup.manifest.files.length).toBeGreaterThan(0);
+    expect(backup.manifest.files.find((f) => f.path === 'database.sql')?.bytes).toBeGreaterThan(33554432);
 
     const restore = await instanceRestore(deps, A, backup.backupId, { mode: 'same_instance', apply: true });
     expect(restore.executed).toBe(true);
     // A same-instance restore keeps the existing security boundary (no new secrets).
     expect(restore.secretsRegenerated).toBe(false);
     expect(restore.health?.overall).toBe('healthy');
+
+    expect((await sql('SELECT COUNT(*) FROM qa_big')).trim()).toBe('40');
+    await sql('DROP TABLE qa_big');
 
     // Identity preserved: the original admin credentials still work after restore.
     await waitForBackendHealthy(backendA);

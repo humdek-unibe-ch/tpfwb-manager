@@ -179,6 +179,9 @@ describe('instance repair + broken-instance forgiveness', () => {
           calls.push(args.join(' '));
           return base.runner.run(instanceDir, args);
         },
+        async runToFile(cwd: string, args: string[], outFile: string) {
+          await writeFile(outFile, (await this.run(cwd, args)).stdout);
+        },
       },
     };
 

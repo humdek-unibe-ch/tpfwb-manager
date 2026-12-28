@@ -437,6 +437,9 @@ describe('instance lifecycle (offline)', () => {
             }
             return d.runner.run(instanceDir, args);
           },
+          async runToFile(cwd: string, args: string[], outFile: string) {
+            await writeFile(outFile, (await this.run(cwd, args)).stdout);
+          },
         },
       };
 
@@ -464,6 +467,9 @@ describe('instance lifecycle (offline)', () => {
               sawJournalDuringDump = true;
             }
             return d.runner.run(instanceDir, args);
+          },
+          async runToFile(cwd: string, args: string[], outFile: string) {
+            await writeFile(outFile, (await this.run(cwd, args)).stdout);
           },
         },
       };

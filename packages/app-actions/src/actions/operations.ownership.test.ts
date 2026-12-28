@@ -106,8 +106,11 @@ describe('CMS drain ownership nesting (fix-2)', () => {
       root,
       now: () => '2026-11-11T12:00:00.000Z',
       runner: {
-        async run() {
+        async run(_cwd: string, _args: string[]) {
           return { stdout: '-- dump\n', stderr: '' };
+        },
+        async runToFile(cwd: string, args: string[], outFile: string) {
+          await writeFile(outFile, (await this.run(cwd, args)).stdout);
         },
       },
       archiveVolume: async (_v: string, outFile: string) => {

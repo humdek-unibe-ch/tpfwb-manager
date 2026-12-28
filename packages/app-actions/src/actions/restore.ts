@@ -43,12 +43,12 @@ import {
 import {
   APP_DB_DUMP_CMD,
   copyAdminPasswordToClone,
+  hashFile,
   importDatabaseWithRetry,
   readManifestFriendly,
   releaseShapesFromLock,
   restorePluginStateAfterRecreate,
   secretGenOptions,
-  sha256Hex,
   waitForMysqlReady,
   type ActionDeps,
   type OperationProgress,
@@ -113,8 +113,8 @@ export async function instanceRestore(
   await step('verify', 'Verifying backup integrity (recomputing checksums)…');
   const actualHashes: Record<string, string> = {};
   for (const f of backupManifest.files) {
-    const buf = await readFile(path.join(backupDir, f.path)).catch(() => null);
-    if (buf) actualHashes[f.path] = sha256Hex(buf);
+    const hashed = await hashFile(path.join(backupDir, f.path)).catch(() => null);
+    if (hashed) actualHashes[f.path] = hashed.sha256;
   }
 
   const req: RestoreRequest = {

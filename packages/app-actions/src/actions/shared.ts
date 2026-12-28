@@ -12,6 +12,7 @@
  * `PluginDrainOverrides`, `OperationProgress`) are re-exported by the barrel.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -718,8 +719,15 @@ export async function restorePluginStateAfterRecreate(
   }
 }
 
-export function sha256Hex(buf: Buffer): string {
-  return `sha256:${createHash('sha256').update(buf).digest('hex')}`;
+/** Checksum and size of a file of any size: read in pieces, because Node refuses to load more than 2 GiB at once. */
+export async function hashFile(file: string): Promise<{ sha256: string; bytes: number }> {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
+    hash.update(chunk);
+    bytes += chunk.length;
+  }
+  return { sha256: `sha256:${hash.digest('hex')}`, bytes };
 }
 
 /** Minimal `.env` parser (KEY=VALUE, ignores comments/blank lines, strips quotes). */
@@ -744,8 +752,7 @@ export async function hashFilesIn(dir: string, exclude: string[]): Promise<{ pat
   const names = (await readdir(dir)).filter((n) => !exclude.includes(n)).sort();
   const out: { path: string; sha256: string; bytes: number }[] = [];
   for (const name of names) {
-    const buf = await readFile(path.join(dir, name));
-    out.push({ path: name, sha256: sha256Hex(buf), bytes: buf.length });
+    out.push({ path: name, ...(await hashFile(path.join(dir, name))) });
   }
   return out;
 }
