@@ -326,12 +326,16 @@ describe.skipIf(!E2E_ENABLED)('manager docker e2e (TPFWB_MANAGER_E2E)', () => {
     expect(backup.manifest.files.length).toBeGreaterThan(0);
     expect(backup.manifest.files.find((f) => f.path === 'database.sql')?.bytes).toBeGreaterThan(33554432);
 
+    // A table made after the backup must be gone after the restore (F807).
+    await sql('CREATE TABLE qa_after_backup (id INT PRIMARY KEY)');
+
     const restore = await instanceRestore(deps, A, backup.backupId, { mode: 'same_instance', apply: true });
     expect(restore.executed).toBe(true);
     // A same-instance restore keeps the existing security boundary (no new secrets).
     expect(restore.secretsRegenerated).toBe(false);
     expect(restore.health?.overall).toBe('healthy');
 
+    expect((await sql("SHOW TABLES LIKE 'qa_after_backup'")).trim()).toBe('');
     expect((await sql('SELECT COUNT(*) FROM qa_big')).trim()).toBe('40');
     await sql('DROP TABLE qa_big');
 

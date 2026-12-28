@@ -111,7 +111,9 @@ is refused before the stack is stopped.
 
 ### Same instance (default)
 
-Restores in place. Existing secrets are **preserved**. If an update stopped
+Restores in place. Existing secrets are **preserved**. The database is emptied
+before the backup is imported, so it is exactly as it was: tables made after the
+backup, for example by a plugin installed later, are **removed**. If an update stopped
 after the new version was put in place, this restore opens the site again and
 removes the leftover journal (see [update](update.md)):
 
