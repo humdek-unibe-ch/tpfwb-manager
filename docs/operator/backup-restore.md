@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0+`)
-Last verified: 2026-12-22
+Last verified: 2026-12-24
 Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/backup/src`
 
 Backups are **checksummed** and cover every required area. Restores are
@@ -62,6 +62,14 @@ A backup is written in one of two **modes**; the manifest records which one.
 | --- | --- | --- | --- |
 | `maintenance` | Default for manual, pre-update and pre-restore backups | The site is put in maintenance mode (visitors get the maintenance page, normal API requests get a 503; health, login and system management stay reachable) and `worker` and `scheduler` pause while the database is dumped and the volumes are archived. Everything is undone afterwards, also when the backup fails. The backend and frontend keep running. | Yes: no database row without its file |
 | `online` | Scheduled nightly backups, and `--online` (CLI) or **Online (no downtime)** (web console) | Nothing is paused. | No: an upload or delete during the backup can leave the dump and the archives slightly apart |
+
+Before a `maintenance` backup copies anything, it waits until `worker` and
+`scheduler` have finished what they are running: a plugin install or a scheduled
+job is no longer cut off. When nothing runs, this takes a moment; otherwise it
+can take up to 16 minutes, and the site stays closed during that time. An
+instance gets this waiting time when its `compose.yaml` is written again, for
+example by the next core update. An `online` backup pauses nothing and does not
+wait.
 
 If the backend does not answer (a broken instance still has to be backed up
 before a repair or restore), the manager stops `backend`, `worker` and

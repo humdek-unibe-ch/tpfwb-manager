@@ -127,6 +127,13 @@ describe('buildInstanceCompose (production)', () => {
     expect(svc(doc, 'backend').healthcheck).toBeUndefined();
   });
 
+  it('gives worker and scheduler time to finish', () => {
+    // Regression (F95): Docker killed a running plugin install or job after 10 seconds.
+    expect(svc(doc, 'worker').stop_grace_period).toBe('16m');
+    expect(svc(doc, 'scheduler').stop_grace_period).toBe('16m');
+    expect(svc(doc, 'backend').stop_grace_period).toBeUndefined();
+  });
+
   it("runs the scheduler image's own loop: no command or entrypoint override (F309)", () => {
     // Regression: the compose replaced the image's CMD with its own
     // `execute-due; sleep` loop, so a manager-installed instance never got the

@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0+`)
-Last verified: 2026-12-22
+Last verified: 2026-12-24
 Source of truth: `apps/cli/src/commands/instance.ts`, `packages/core/src/update/execute.ts`, `packages/resolver/src/core.ts`, `packages/app-actions/src/actions/update.ts`, `packages/app-actions/src/actions/backup.ts`
 
 Updates are **backup-first** and **rollback-on-failure**. The manager resolves a
@@ -41,7 +41,8 @@ tpfwb-manager instance update website1
 The execution is reported step by step. The manager holds the instance lock
 from the first step to the last. It:
 
-1. Puts the site in **maintenance** and stops `worker` and `scheduler`.
+1. Puts the site in **maintenance** and stops `worker` and `scheduler`. A plugin
+   install or job that is running may finish first, for up to 16 minutes.
 2. Takes a fresh **backup** while those writers stay paused, so no write can
    land between the dump and the end of the update. If the backup fails, the
    writers start again, maintenance is cleared, and nothing has changed.
