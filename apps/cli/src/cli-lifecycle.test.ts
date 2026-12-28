@@ -1585,6 +1585,51 @@ describe('instance lifecycle (offline)', () => {
     expect(sourceCalls.some((c) => ['stop', 'down', 'up'].includes(c.args[0]!))).toBe(false);
   });
 
+  it('clone copies the database before the first volume', async () => {
+    // Regression (F809): the source keeps running, so a file uploaded between a
+    // volume copy and a later dump was named by the clone's database but missing.
+    const order: string[] = [];
+    const base = await lifecycleDeps((args) => {
+      if (args.join(' ').includes('mysqldump')) order.push('dump');
+      return undefined;
+    });
+    const d: ActionDeps = {
+      ...base.d,
+      jwtModulusLength: 2048,
+      copyVolume: async () => {
+        order.push('copy');
+      },
+    };
+    await installWebsite1(d);
+
+    await instanceClone(d, 'website1', 'website1-staging', {
+      targetDomain: 'website1-staging.example.ch',
+      apply: true,
+    });
+    expect(order).toEqual(['dump', 'copy', 'copy', 'copy', 'copy']);
+  });
+
+  it('a clone that fails while copying leaves no dump behind', async () => {
+    const base = await lifecycleDeps();
+    const dumpPath = path.join(instancePaths('website1-staging', root).backupsDir, 'clone-source.sql');
+    let dumpWasThere = false;
+    const d: ActionDeps = {
+      ...base.d,
+      jwtModulusLength: 2048,
+      copyVolume: async () => {
+        dumpWasThere = (await readFile(dumpPath, 'utf8')).includes('-- dump');
+        throw new Error('copy failed');
+      },
+    };
+    await installWebsite1(d);
+
+    await expect(
+      instanceClone(d, 'website1', 'website1-staging', { targetDomain: 'website1-staging.example.ch', apply: true }),
+    ).rejects.toThrow('copy failed');
+    expect(dumpWasThere).toBe(true);
+    await expect(readFile(dumpPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
   describe('outbound mail (set-mailer / get-mailer)', () => {
     const DSN = 'smtp://mailuser:s3cret-pw@mail.example.org:587';
     const REDACTED = 'smtp://***@mail.example.org:587';

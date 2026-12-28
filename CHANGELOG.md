@@ -4,6 +4,7 @@
 
 - Backup, restore and clone work with a database dump and archives of any size: the dump, the checksums and the import no longer go through memory (F806)
 - A restore empties the database before it imports the backup, so tables made after the backup are removed (F807)
+- A clone copies the database before the files, and leaves no dump behind when it fails (F809)
 - Worker and scheduler get up to 16 minutes to finish their running work before Docker stops them (`stop_grace_period`), so a backup or update no longer cuts off a plugin install or a job (F95)
 - A backup that fails deletes its folder, so no database dump with personal data stays behind (F829)
 - Removed: `instance clone --no-preserve-versions`; it only changed the printed plan, a clone always runs the versions of its source (F830)

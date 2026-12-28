@@ -50,6 +50,15 @@ Options:
 The clone always runs the **same versions as its source** (from the source's lock
 file). To move it to newer releases, [update](update.md) the clone afterwards.
 
+What happens to the source and the copy:
+
+- The source **keeps running**. Its database is copied first and its files
+  afterwards, so every file the clone's database names is there. A file uploaded
+  in between can be in the clone without being used.
+- The clone has its own secrets, so it cannot read the encrypted values of the
+  source. Enter the **secret plugin settings** (for example a licence key) and the
+  **Firebase keys** on the Push apps screen again in the clone.
+
 ## Remove an instance
 
 `remove` has three modes, from safe to destructive. Only `full_delete` can touch

@@ -5,7 +5,7 @@
  * applies it (never destructive to volumes); clone copies a source instance
  * read-only into a fresh, credential-isolated target.
  */
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { PLUGIN_ARTIFACT_VOLUMES, UPLOAD_VOLUMES, formatTrustedKeysEnv } from '@tpfwb/manager-schemas';
 import type { BackupManifest, InstanceLock, InstanceManifest } from '@tpfwb/manager-schemas';
@@ -457,32 +457,32 @@ export async function instanceClone(
     secretIO: deps.secretIO,
   });
 
-  // Copy persistent volumes from the source (read-only) into the new target volumes.
-  if (plan.copyUploads || plan.copyPluginArtifacts) {
-    await phase('volumes', 'Copying uploads and plugin artifacts from the source (read-only).');
-  }
-  if (plan.copyUploads) {
-    for (const volume of UPLOAD_VOLUMES) {
-      await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
-    }
-  }
-  if (plan.copyPluginArtifacts) {
-    for (const volume of PLUGIN_ARTIFACT_VOLUMES) {
-      await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
-    }
-  }
-
-  // Bring up the clone's MySQL, then copy the database from the (untouched)
-  // source via a read-only dump piped into the clone.
-  await phase('database', 'Copying the database from the source into the clone (source stays running).');
-  await deps.runner.run(targetPaths.dir, [...composeCommands.upDetached(), 'mysql']);
-  await waitForMysqlReady(deps, targetPaths.dir);
-  const { stdout: dump } = await deps.runner.run(sourcePaths.dir, ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD]);
-  await mkdir(targetPaths.backupsDir, { recursive: true });
+  await phase('volumes', 'Copying the source: database dump first, then uploads and plugin artifacts (read-only).');
   const tmpDump = path.join(targetPaths.backupsDir, 'clone-source.sql');
-  await writeFile(tmpDump, dump);
-  await importDatabaseWithRetry(deps, targetPaths.dir, tmpDump);
-  await rm(tmpDump, { force: true });
+  try {
+    // The database comes first because the source keeps running: a file uploaded
+    // in between is then only an unused file, never a record without its file.
+    await mkdir(targetPaths.backupsDir, { recursive: true });
+    await deps.runner.runToFile(sourcePaths.dir, ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD], tmpDump);
+    if (plan.copyUploads) {
+      for (const volume of UPLOAD_VOLUMES) {
+        await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
+      }
+    }
+    if (plan.copyPluginArtifacts) {
+      for (const volume of PLUGIN_ARTIFACT_VOLUMES) {
+        await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
+      }
+    }
+
+    await phase('database', 'Importing the database into the clone.');
+    await deps.runner.run(targetPaths.dir, [...composeCommands.upDetached(), 'mysql']);
+    await waitForMysqlReady(deps, targetPaths.dir);
+    await importDatabaseWithRetry(deps, targetPaths.dir, tmpDump);
+  } finally {
+    // The dump holds all personal data of the source: it never outlives the copy.
+    await rm(tmpDump, { force: true });
+  }
 
   // Bring the full clone stack up and health-check it.
   await phase('recreate', 'Starting the full clone stack.');
