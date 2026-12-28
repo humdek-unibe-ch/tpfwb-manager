@@ -55,6 +55,10 @@ What happens to the source and the copy:
 - The source **keeps running**. Its database is copied first and its files
   afterwards, so every file the clone's database names is there. A file uploaded
   in between can be in the clone without being used.
+- The plugins of the source are mounted in the clone. If that fails, the clone
+  itself still counts, and you see
+  `Warning: the plugins could not be mounted: <reason>`. Disable the clone and
+  enable it again to retry.
 - The clone has its own secrets, so it cannot read the encrypted values of the
   source. Enter the **secret plugin settings** (for example a licence key) and the
   **Firebase keys** on the Push apps screen again in the clone.

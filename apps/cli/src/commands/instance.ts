@@ -505,6 +505,11 @@ export function registerInstance(program: Command, ctx: CliContext): void {
               : 'Same-instance restore: existing secrets preserved in place.',
           );
           if (res.migrated) console.log('Ran forward migrations (restored DB head differed from running code).');
+          if (res.pluginsError) {
+            console.error(
+              `Warning: the plugins could not be mounted: ${res.pluginsError} Disable the instance and enable it again to retry.`,
+            );
+          }
           if (res.health) console.log(formatHealth(res.health));
         }
       } catch (err) {
@@ -533,6 +538,11 @@ export function registerInstance(program: Command, ctx: CliContext): void {
         console.log(formatSteps(`Clone plan ${source} -> ${target} (${res.plan.targetDomain}):`, res.plan.steps));
         if (opts.apply && res.executed) {
           console.log(`Fresh secrets written for ${target}: ${res.secretsWritten?.length ?? 0} files (source never copied).`);
+          if (res.pluginsError) {
+            console.error(
+              `Warning: the plugins could not be mounted: ${res.pluginsError} Disable the instance and enable it again to retry.`,
+            );
+          }
           if (res.health) console.log(formatHealth(res.health));
         }
       } catch (err) {

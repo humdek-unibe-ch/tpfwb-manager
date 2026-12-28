@@ -125,6 +125,12 @@ tpfwb-manager instance restore website1 backup-20260608-website1-001 --apply
 # "Same-instance restore: existing secrets preserved in place."
 ```
 
+The restore also mounts the instance's plugins again. If that fails, the restore
+itself still counts, and you see
+`Warning: the plugins could not be mounted: <reason>`. Disable the instance and
+enable it again to retry (see
+[Clone and remove](clone-remove.md#enable-bring-a-stopped-instance-back)).
+
 ### Restore as a clone
 
 Restore a backup into a **different** instance identity, with **fresh** secrets

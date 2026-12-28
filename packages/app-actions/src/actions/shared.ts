@@ -708,18 +708,19 @@ export function pluginSeams(
  * is gone but a composer-state snapshot exists on the plugin volume, extract
  * it into backend/worker/scheduler and restart them. Never throws — the
  * primary action (address/mailer/start) must not fail because of this.
+ * `restored: false` without an `error` means there was nothing to do.
  */
 export async function restorePluginStateAfterRecreate(
   deps: ActionDeps,
   instanceId: string,
   coreVersion: string,
-): Promise<boolean> {
+): Promise<{ restored: boolean; error?: string }> {
   try {
     const { execDeps } = pluginSeams(deps, instanceId);
     const res = await restorePluginStateIfNeeded(execDeps, coreVersion);
-    return res.restored;
-  } catch {
-    return false;
+    return { restored: res.restored };
+  } catch (err) {
+    return { restored: false, error: errMessage(err) };
   }
 }
 

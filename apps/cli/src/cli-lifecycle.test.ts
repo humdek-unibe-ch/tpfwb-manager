@@ -1630,6 +1630,54 @@ describe('instance lifecycle (offline)', () => {
     await expect(readFile(dumpPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
 
+  /** Answers like freshly created containers: no plugin marker, but a snapshot on the plugin volume. */
+  const pluginSnapshotAnswers = (args: string[]): ComposeResult | undefined => {
+    const joined = args.join(' ');
+    if (joined.includes('test -f') && joined.includes('tpfwb.plugins.lock.json')) return { stdout: 'no\n', stderr: '' };
+    if (joined.includes('test -f') && joined.includes('composer-state-')) return { stdout: 'yes\n', stderr: '' };
+    return undefined;
+  };
+
+  it('clone mounts the plugins of its source', async () => {
+    // Regression (F808): the clone's database listed plugins its containers did not have.
+    const base = await lifecycleDeps(pluginSnapshotAnswers);
+    const d: ActionDeps = { ...base.d, jwtModulusLength: 2048 };
+    await installWebsite1(d);
+
+    const res = await instanceClone(d, 'website1', 'website1-staging', {
+      targetDomain: 'website1-staging.example.ch',
+      apply: true,
+    });
+    expect(res.pluginsRemounted).toBe(true);
+    expect(res.pluginsError).toBeUndefined();
+
+    const cloneDir = instancePaths('website1-staging', root).dir;
+    const extractCalls = base.runner.calls.filter(
+      (c) =>
+        c.cwd === cloneDir && c.args.join(' ').includes('tar -xf') && c.args.join(' ').includes('composer-state-'),
+    );
+    for (const service of ['backend', 'worker', 'scheduler']) {
+      expect(extractCalls.some((c) => c.args.includes(service))).toBe(true);
+    }
+  });
+
+  it('a failed plugin mount is reported, not hidden', async () => {
+    const base = await lifecycleDeps((args) => {
+      if (args.join(' ').includes('tar -xf')) throw new Error('no space left');
+      return pluginSnapshotAnswers(args);
+    });
+    const d: ActionDeps = { ...base.d, jwtModulusLength: 2048 };
+    await installWebsite1(d);
+
+    const res = await instanceClone(d, 'website1', 'website1-staging', {
+      targetDomain: 'website1-staging.example.ch',
+      apply: true,
+    });
+    expect(res.executed).toBe(true);
+    expect(res.pluginsRemounted).toBe(false);
+    expect(res.pluginsError).toContain('no space left');
+  });
+
   describe('outbound mail (set-mailer / get-mailer)', () => {
     const DSN = 'smtp://mailuser:s3cret-pw@mail.example.org:587';
     const REDACTED = 'smtp://***@mail.example.org:587';

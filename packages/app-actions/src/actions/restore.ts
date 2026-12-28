@@ -84,6 +84,8 @@ export async function instanceRestore(
   secretsWritten?: string[];
   migrated?: boolean;
   pluginsRemounted?: boolean;
+  /** Why the plugins could not be mounted; the restore itself still counts. */
+  pluginsError?: string;
   health?: HealthReport;
 }> {
   const paths = instancePaths(instanceId, deps.root);
@@ -267,7 +269,7 @@ export async function instanceRestore(
   // not loaded). Re-extract the composer-state snapshot from the plugin volume
   // into backend/worker/scheduler and restart them so the plugin runtime and
   // its public ESM artifacts are served again. Best-effort (never throws).
-  const pluginsRemounted = await restorePluginStateAfterRecreate(
+  const plugins = await restorePluginStateAfterRecreate(
     deps,
     instanceId,
     restoredManifest.versions.tpfwb,
@@ -318,7 +320,8 @@ export async function instanceRestore(
     secretsRegenerated,
     ...(secretsWritten ? { secretsWritten } : {}),
     migrated,
-    pluginsRemounted,
+    pluginsRemounted: plugins.restored,
+    ...(plugins.error !== undefined ? { pluginsError: plugins.error } : {}),
     health,
   };
 }
@@ -354,7 +357,15 @@ export async function instanceClone(
   sourceInstanceId: string,
   targetInstanceId: string,
   opts: CloneCliOptions,
-): Promise<{ plan: ClonePlan; executed?: boolean; secretsWritten?: string[]; health?: HealthReport }> {
+): Promise<{
+  plan: ClonePlan;
+  executed?: boolean;
+  secretsWritten?: string[];
+  pluginsRemounted?: boolean;
+  /** Why the plugins could not be mounted; the clone itself still counts. */
+  pluginsError?: string;
+  health?: HealthReport;
+}> {
   const sourceManifest = await readManifestFriendly(deps, sourceInstanceId);
   const sourceLock = await new LockStore(sourceInstanceId, deps.root).read();
   const mode = sourceManifest.mode;
@@ -484,9 +495,12 @@ export async function instanceClone(
     await rm(tmpDump, { force: true });
   }
 
-  // Bring the full clone stack up and health-check it.
+  // Bring the full clone stack up, mount the copied plugins and health-check it.
   await phase('recreate', 'Starting the full clone stack.');
   await deps.runner.run(targetPaths.dir, composeCommands.upDetached());
+  const plugins: { restored: boolean; error?: string } = plan.copyPluginArtifacts
+    ? await restorePluginStateAfterRecreate(deps, targetInstanceId, sourceManifest.versions.tpfwb)
+    : { restored: false };
   await phase('health', 'Running health checks on the clone.');
   const health = evaluateHealth(
     targetInstanceId,
@@ -494,5 +508,12 @@ export async function instanceClone(
     deps.now,
   );
 
-  return { plan, executed: true, secretsWritten, health };
+  return {
+    plan,
+    executed: true,
+    secretsWritten,
+    pluginsRemounted: plugins.restored,
+    ...(plugins.error !== undefined ? { pluginsError: plugins.error } : {}),
+    health,
+  };
 }
