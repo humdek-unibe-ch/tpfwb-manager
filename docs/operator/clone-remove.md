@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.6+`)
-Last verified: 2026-12-22
+Last verified: 2026-12-24
 Source of truth: `apps/cli/src/commands/instance.ts`, `packages/instances/src/remove.ts`, `packages/backup/src/clone.ts`, `packages/schemas/src/data-volumes.ts`
 
 Both actions are also available in the persistent web UI with the same modes
@@ -43,14 +43,12 @@ Options:
 | --- | --- | --- |
 | `--domain <domain>` | required for production sources | New domain for the clone. |
 | `--target-local-port <port>` | required for local sources | New `127.0.0.1` port for the clone. |
-| `--no-preserve-versions` | preserve | Resolve latest compatible versions instead of pinning the source lock. |
 | `--no-uploads` | copy | Do not copy the uploads (the `form_files` and `assets` volumes). |
 | `--no-plugins` | copy | Do not copy plugin artifacts (the `plugin_artifacts` and `plugin_artifacts_public` volumes). |
 | `--apply` | off | Materialise the target on disk (otherwise plan-only). |
 
-By default the clone **pins the source's versions** (via its lock file) so the
-copy is byte-identical in version terms; use `--no-preserve-versions` to move the
-clone onto the latest compatible releases.
+The clone always runs the **same versions as its source** (from the source's lock
+file). To move it to newer releases, [update](update.md) the clone afterwards.
 
 ## Remove an instance
 

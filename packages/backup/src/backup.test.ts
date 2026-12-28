@@ -283,7 +283,7 @@ describe('planClone', () => {
       { sourceInstanceId: 'website1', targetInstanceId: 'website1-staging', targetDomain: 'staging.example.ch' },
       sourceLock,
     );
-    expect(plan.preserveVersions).toBe(true);
+    expect(plan.steps).toContain(`pin core/plugin versions from source lock (core ${sourceLock.core.version})`);
     expect(plan.generateNewSecrets).toBe(true);
     expect(plan.newlyGeneratedSecrets).toContain('APP_SECRET');
   });

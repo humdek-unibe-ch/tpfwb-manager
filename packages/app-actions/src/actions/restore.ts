@@ -332,7 +332,6 @@ export interface CloneCliOptions {
   targetDomain?: string;
   /** Local-mode clones need their own published localhost port. */
   targetLocalPort?: number;
-  preserveVersions?: boolean;
   copyUploads?: boolean;
   copyPluginArtifacts?: boolean;
   /** When true, build + populate the clone (else plan only). */
@@ -373,7 +372,6 @@ export async function instanceClone(
     sourceInstanceId,
     targetInstanceId,
     targetDomain,
-    preserveVersionsFromLock: opts.preserveVersions ?? true,
     generateNewSecrets: true,
     copyUploads: opts.copyUploads ?? true,
     copyPluginArtifacts: opts.copyPluginArtifacts ?? true,
