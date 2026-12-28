@@ -505,6 +505,11 @@ export function registerInstance(program: Command, ctx: CliContext): void {
               : 'Same-instance restore: existing secrets preserved in place.',
           );
           if (res.migrated) console.log('Ran forward migrations (restored DB head differed from running code).');
+          if (res.pluginsError) {
+            console.error(
+              `Warning: the plugins could not be mounted: ${res.pluginsError} Disable the instance and enable it again to retry.`,
+            );
+          }
           if (res.health) console.log(formatHealth(res.health));
         }
       } catch (err) {
@@ -517,7 +522,6 @@ export function registerInstance(program: Command, ctx: CliContext): void {
     .description('Show the clone plan for creating <target> from <source>; --apply builds + populates the clone')
     .option('--domain <domain>', 'new public domain (cloning a production instance)')
     .option('--target-local-port <port>', 'new published localhost port (cloning a local instance)', (v) => Number(v))
-    .option('--no-preserve-versions', 'resolve latest compatible versions instead of pinning the source lock')
     .option('--no-uploads', 'do not copy uploads')
     .option('--no-plugins', 'do not copy plugin artifacts')
     .option('--apply', 'execute the clone: fresh secrets, copy DB + volumes, bring up, health-check', false)
@@ -527,7 +531,6 @@ export function registerInstance(program: Command, ctx: CliContext): void {
         const res = await instanceClone(d, source, target, {
           ...(opts.domain ? { targetDomain: opts.domain as string } : {}),
           ...(opts.targetLocalPort !== undefined ? { targetLocalPort: opts.targetLocalPort as number } : {}),
-          preserveVersions: opts.preserveVersions,
           copyUploads: opts.uploads,
           copyPluginArtifacts: opts.plugins,
           apply: opts.apply,
@@ -535,6 +538,11 @@ export function registerInstance(program: Command, ctx: CliContext): void {
         console.log(formatSteps(`Clone plan ${source} -> ${target} (${res.plan.targetDomain}):`, res.plan.steps));
         if (opts.apply && res.executed) {
           console.log(`Fresh secrets written for ${target}: ${res.secretsWritten?.length ?? 0} files (source never copied).`);
+          if (res.pluginsError) {
+            console.error(
+              `Warning: the plugins could not be mounted: ${res.pluginsError} Disable the instance and enable it again to retry.`,
+            );
+          }
           if (res.health) console.log(formatHealth(res.health));
         }
       } catch (err) {

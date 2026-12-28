@@ -250,6 +250,26 @@ describe('instance lifecycle (offline)', () => {
       expect(calls).toContain('start worker scheduler');
     });
 
+    it('a failed backup leaves no dump behind and keeps the earlier backup', async () => {
+      // Regression (F829): without a manifest, retention never deleted the folder.
+      const { d } = await lifecycleDeps(backendAnswers('disabled'));
+      await installWebsite1(d);
+      const good = await instanceBackup(d, 'website1');
+      const { backupsDir } = instancePaths('website1', root);
+      let dumpWasThere = false;
+      const failing: ActionDeps = {
+        ...d,
+        archiveVolume: async (_volume, outFile) => {
+          dumpWasThere = (await readFile(path.join(path.dirname(outFile), 'database.sql'), 'utf8')).length > 0;
+          throw new Error('disk full');
+        },
+      };
+
+      await expect(instanceBackup(failing, 'website1')).rejects.toThrow('disk full');
+      expect(dumpWasThere).toBe(true);
+      expect(await readdir(backupsDir)).toEqual([good.backupId]);
+    });
+
     it('reports a failed resume TOGETHER with the backup error (it used to hide the real error)', async () => {
       let breakStart = false;
       const { d } = await lifecycleDeps((args) => {
@@ -437,6 +457,9 @@ describe('instance lifecycle (offline)', () => {
             }
             return d.runner.run(instanceDir, args);
           },
+          async runToFile(cwd: string, args: string[], outFile: string) {
+            await writeFile(outFile, (await this.run(cwd, args)).stdout);
+          },
         },
       };
 
@@ -464,6 +487,9 @@ describe('instance lifecycle (offline)', () => {
               sawJournalDuringDump = true;
             }
             return d.runner.run(instanceDir, args);
+          },
+          async runToFile(cwd: string, args: string[], outFile: string) {
+            await writeFile(outFile, (await this.run(cwd, args)).stdout);
           },
         },
       };
@@ -1557,6 +1583,99 @@ describe('instance lifecycle (offline)', () => {
     const sourceCalls = base.runner.calls.filter((c) => c.cwd === sourceDir).slice(sourceCallsBefore);
     expect(sourceCalls.every((c) => c.args[0] === 'exec')).toBe(true);
     expect(sourceCalls.some((c) => ['stop', 'down', 'up'].includes(c.args[0]!))).toBe(false);
+  });
+
+  it('clone copies the database before the first volume', async () => {
+    // Regression (F809): the source keeps running, so a file uploaded between a
+    // volume copy and a later dump was named by the clone's database but missing.
+    const order: string[] = [];
+    const base = await lifecycleDeps((args) => {
+      if (args.join(' ').includes('mysqldump')) order.push('dump');
+      return undefined;
+    });
+    const d: ActionDeps = {
+      ...base.d,
+      jwtModulusLength: 2048,
+      copyVolume: async () => {
+        order.push('copy');
+      },
+    };
+    await installWebsite1(d);
+
+    await instanceClone(d, 'website1', 'website1-staging', {
+      targetDomain: 'website1-staging.example.ch',
+      apply: true,
+    });
+    expect(order).toEqual(['dump', 'copy', 'copy', 'copy', 'copy']);
+  });
+
+  it('a clone that fails while copying leaves no dump behind', async () => {
+    const base = await lifecycleDeps();
+    const dumpPath = path.join(instancePaths('website1-staging', root).backupsDir, 'clone-source.sql');
+    let dumpWasThere = false;
+    const d: ActionDeps = {
+      ...base.d,
+      jwtModulusLength: 2048,
+      copyVolume: async () => {
+        dumpWasThere = (await readFile(dumpPath, 'utf8')).includes('-- dump');
+        throw new Error('copy failed');
+      },
+    };
+    await installWebsite1(d);
+
+    await expect(
+      instanceClone(d, 'website1', 'website1-staging', { targetDomain: 'website1-staging.example.ch', apply: true }),
+    ).rejects.toThrow('copy failed');
+    expect(dumpWasThere).toBe(true);
+    await expect(readFile(dumpPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
+
+  /** Answers like freshly created containers: no plugin marker, but a snapshot on the plugin volume. */
+  const pluginSnapshotAnswers = (args: string[]): ComposeResult | undefined => {
+    const joined = args.join(' ');
+    if (joined.includes('test -f') && joined.includes('tpfwb.plugins.lock.json')) return { stdout: 'no\n', stderr: '' };
+    if (joined.includes('test -f') && joined.includes('composer-state-')) return { stdout: 'yes\n', stderr: '' };
+    return undefined;
+  };
+
+  it('clone mounts the plugins of its source', async () => {
+    // Regression (F808): the clone's database listed plugins its containers did not have.
+    const base = await lifecycleDeps(pluginSnapshotAnswers);
+    const d: ActionDeps = { ...base.d, jwtModulusLength: 2048 };
+    await installWebsite1(d);
+
+    const res = await instanceClone(d, 'website1', 'website1-staging', {
+      targetDomain: 'website1-staging.example.ch',
+      apply: true,
+    });
+    expect(res.pluginsRemounted).toBe(true);
+    expect(res.pluginsError).toBeUndefined();
+
+    const cloneDir = instancePaths('website1-staging', root).dir;
+    const extractCalls = base.runner.calls.filter(
+      (c) =>
+        c.cwd === cloneDir && c.args.join(' ').includes('tar -xf') && c.args.join(' ').includes('composer-state-'),
+    );
+    for (const service of ['backend', 'worker', 'scheduler']) {
+      expect(extractCalls.some((c) => c.args.includes(service))).toBe(true);
+    }
+  });
+
+  it('a failed plugin mount is reported, not hidden', async () => {
+    const base = await lifecycleDeps((args) => {
+      if (args.join(' ').includes('tar -xf')) throw new Error('no space left');
+      return pluginSnapshotAnswers(args);
+    });
+    const d: ActionDeps = { ...base.d, jwtModulusLength: 2048 };
+    await installWebsite1(d);
+
+    const res = await instanceClone(d, 'website1', 'website1-staging', {
+      targetDomain: 'website1-staging.example.ch',
+      apply: true,
+    });
+    expect(res.executed).toBe(true);
+    expect(res.pluginsRemounted).toBe(false);
+    expect(res.pluginsError).toContain('no space left');
   });
 
   describe('outbound mail (set-mailer / get-mailer)', () => {

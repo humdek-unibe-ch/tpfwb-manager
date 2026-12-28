@@ -12,6 +12,7 @@
  * `PluginDrainOverrides`, `OperationProgress`) are re-exported by the barrel.
  */
 import { createHash, randomBytes } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type {
@@ -251,8 +252,9 @@ export async function waitForMysqlReady(deps: ActionDeps, instanceDir: string): 
  * Import a SQL dump with a bounded retry. `waitForMysqlReady` can pass against
  * MySQL's first-boot TEMPORARY server, which then restarts before the real one
  * comes up — the import's client connection dies with ERROR 2002 mid-stream.
- * The dump is idempotent (mysqldump emits CREATE DATABASE + DROP TABLE IF
- * EXISTS per table), so re-confirming readiness and re-running it is safe.
+ * The dump drops and creates each application database before it fills it
+ * (`--add-drop-database`), so tables made after the backup are removed and
+ * re-confirming readiness and re-running the import is safe.
  */
 export async function importDatabaseWithRetry(deps: ActionDeps, instanceDir: string, sqlFile: string): Promise<void> {
   if (!deps.importDatabase) throw new Error('importDatabase host helper missing.');
@@ -284,9 +286,12 @@ export const DEFAULT_SERVICE_IMAGES = { mysql: 'mysql:8.4', redis: 'redis:8.8', 
  * (the app user could no longer authenticate). Dumping only the app data keeps
  * backups portable and clones credential-isolated. `--routines --triggers`
  * preserve the baseline's stored functions/procedures for the app DB.
+ * `--add-drop-database` makes a restore start from an empty database, so tables
+ * made after the backup are removed (F807). The rights of the application's
+ * MySQL user are rows of the `mysql` schema and stay.
  */
 export const APP_DB_DUMP_CMD =
-  'exec mysqldump --no-tablespaces --single-transaction --routines --triggers ' +
+  'exec mysqldump --no-tablespaces --single-transaction --routines --triggers --add-drop-database ' +
   '-uroot -p"$MYSQL_ROOT_PASSWORD" --databases ' +
   '$(mysql -uroot -p"$MYSQL_ROOT_PASSWORD" -N -e "SHOW DATABASES" ' +
   '| grep -Ev "^(mysql|sys|information_schema|performance_schema)$")';
@@ -703,23 +708,31 @@ export function pluginSeams(
  * is gone but a composer-state snapshot exists on the plugin volume, extract
  * it into backend/worker/scheduler and restart them. Never throws — the
  * primary action (address/mailer/start) must not fail because of this.
+ * `restored: false` without an `error` means there was nothing to do.
  */
 export async function restorePluginStateAfterRecreate(
   deps: ActionDeps,
   instanceId: string,
   coreVersion: string,
-): Promise<boolean> {
+): Promise<{ restored: boolean; error?: string }> {
   try {
     const { execDeps } = pluginSeams(deps, instanceId);
     const res = await restorePluginStateIfNeeded(execDeps, coreVersion);
-    return res.restored;
-  } catch {
-    return false;
+    return { restored: res.restored };
+  } catch (err) {
+    return { restored: false, error: errMessage(err) };
   }
 }
 
-export function sha256Hex(buf: Buffer): string {
-  return `sha256:${createHash('sha256').update(buf).digest('hex')}`;
+/** Checksum and size of a file of any size: read in pieces, because Node refuses to load more than 2 GiB at once. */
+export async function hashFile(file: string): Promise<{ sha256: string; bytes: number }> {
+  const hash = createHash('sha256');
+  let bytes = 0;
+  for await (const chunk of createReadStream(file) as AsyncIterable<Buffer>) {
+    hash.update(chunk);
+    bytes += chunk.length;
+  }
+  return { sha256: `sha256:${hash.digest('hex')}`, bytes };
 }
 
 /** Minimal `.env` parser (KEY=VALUE, ignores comments/blank lines, strips quotes). */
@@ -744,8 +757,7 @@ export async function hashFilesIn(dir: string, exclude: string[]): Promise<{ pat
   const names = (await readdir(dir)).filter((n) => !exclude.includes(n)).sort();
   const out: { path: string; sha256: string; bytes: number }[] = [];
   for (const name of names) {
-    const buf = await readFile(path.join(dir, name));
-    out.push({ path: name, sha256: sha256Hex(buf), bytes: buf.length });
+    out.push({ path: name, ...(await hashFile(path.join(dir, name))) });
   }
   return out;
 }

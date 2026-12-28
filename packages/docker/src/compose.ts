@@ -96,6 +96,13 @@ const PLUGIN_ARTIFACTS_PUBLIC_CONTAINER_DIR = '/app/public/plugin-artifacts';
 const APP_RUNTIME_UID = 33;
 const VOLUME_INIT_SERVICE = 'volume-init';
 
+/**
+ * How long Docker waits for worker and scheduler to finish their running work
+ * before it kills them (F95): one scheduled job may run 900 seconds, one plugin
+ * operation 600. Docker goes on as soon as the process has ended.
+ */
+const BACKGROUND_STOP_GRACE = '16m';
+
 export interface InstanceComposeSpec {
   instanceId: string;
   mode: InstanceMode;
@@ -252,11 +259,13 @@ export function buildInstanceCompose(spec: InstanceComposeSpec): ComposeDocument
   worker.volumes = [dotenvMount, jwtMount, ...persistentMounts];
   worker.depends_on = { ...volumeInitGate, backend: { condition: 'service_started' } };
   worker.healthcheck = { disable: true };
+  worker.stop_grace_period = BACKGROUND_STOP_GRACE;
 
   const scheduler = baseService(spec.images.scheduler, ['instance'], spec.resources, SECRET_AWARE_ENV);
   scheduler.volumes = [dotenvMount, jwtMount, ...persistentMounts];
   scheduler.depends_on = { ...volumeInitGate };
   scheduler.healthcheck = { disable: true };
+  scheduler.stop_grace_period = BACKGROUND_STOP_GRACE;
   // Deliberately NO `command` / `entrypoint`: the scheduler runs the image's own
   // CMD (`/usr/local/bin/tpfwb-scheduler`, the backend's
   // `docker/scheduler/prod-entrypoint.sh`). That loop lets a job that is due at

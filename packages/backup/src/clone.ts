@@ -11,7 +11,6 @@ export interface CloneRequest {
   sourceInstanceId: string;
   targetInstanceId: string;
   targetDomain: string;
-  preserveVersionsFromLock?: boolean;
   generateNewSecrets?: boolean;
   copyUploads?: boolean;
   copyPluginArtifacts?: boolean;
@@ -23,7 +22,6 @@ export interface ClonePlan {
   sourceInstanceId: string;
   targetInstanceId: string;
   targetDomain: string;
-  preserveVersions: boolean;
   generateNewSecrets: true;
   copyUploads: boolean;
   copyPluginArtifacts: boolean;
@@ -42,12 +40,10 @@ export function planClone(req: CloneRequest, sourceLock: InstanceLock): ClonePla
     throw new Error('Clone must generate new secrets to be a separate security boundary.');
   }
 
-  const preserveVersions = req.preserveVersionsFromLock ?? true;
   return {
     sourceInstanceId: req.sourceInstanceId,
     targetInstanceId: req.targetInstanceId,
     targetDomain: req.targetDomain,
-    preserveVersions,
     generateNewSecrets: true,
     copyUploads: req.copyUploads ?? true,
     copyPluginArtifacts: req.copyPluginArtifacts ?? true,
@@ -62,13 +58,11 @@ export function planClone(req: CloneRequest, sourceLock: InstanceLock): ClonePla
     ],
     steps: [
       `create new isolated instance "${req.targetInstanceId}" (own networks/volumes/compose project)`,
-      preserveVersions
-        ? `pin core/plugin versions from source lock (core ${sourceLock.core.version})`
-        : 'resolve latest compatible versions',
+      `pin core/plugin versions from source lock (core ${sourceLock.core.version})`,
       'generate new secrets (no secret is copied from the source)',
+      'copy database into the clone (source remains running)',
       req.copyUploads ?? true ? 'copy uploads into the clone' : 'skip uploads',
       req.copyPluginArtifacts ?? true ? 'copy plugin artifacts into the clone' : 'skip plugin artifacts',
-      'copy database into the clone (source remains running)',
       'write clone manifest + lock, update inventory',
       'run health checks',
     ],

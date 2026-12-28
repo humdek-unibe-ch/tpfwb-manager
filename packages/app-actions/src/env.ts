@@ -10,7 +10,7 @@ import { execFile, spawn } from 'node:child_process';
 import { resolve4, resolve6 } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
 import { createServer } from 'node:net';
-import { readFile, statfs } from 'node:fs/promises';
+import { open, readFile, statfs } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -277,27 +277,25 @@ export function realDeps(root: string, trustedKeys: TrustedKeysFile, opts: RealD
       ]);
     },
     importDatabase: async (instanceDir, sqlFile): Promise<void> => {
-      const sql = await readFile(sqlFile);
-      await new Promise<void>((resolveImport, rejectImport) => {
-        const child = spawn(
-          'docker',
-          ['compose', 'exec', '-T', 'mysql', 'sh', '-lc', 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'],
-          { cwd: instanceDir, stdio: ['pipe', 'inherit', 'inherit'] },
-        );
-        child.on('error', rejectImport);
-        // If mysql exits early (e.g. the server restarts right after its
-        // first-boot temp-init), the stdin pipe breaks while the dump is still
-        // being flushed. Without a handler that 'error' event (EPIPE/EOF)
-        // crashes the whole process; the close handler below already reports
-        // the failure through the exit code.
-        child.stdin?.on('error', () => {});
-        child.on('close', (code) =>
-          code === 0
-            ? resolveImport()
-            : rejectImport(new Error(`Database import exited with code ${code ?? 'null'}.`)),
-        );
-        child.stdin?.end(sql);
-      });
+      // The client reads the file itself, so a dump of any size works.
+      const input = await open(sqlFile, 'r');
+      try {
+        await new Promise<void>((resolveImport, rejectImport) => {
+          const child = spawn(
+            'docker',
+            ['compose', 'exec', '-T', 'mysql', 'sh', '-lc', 'exec mysql -uroot -p"$MYSQL_ROOT_PASSWORD"'],
+            { cwd: instanceDir, stdio: [input.fd, 'inherit', 'inherit'] },
+          );
+          child.on('error', rejectImport);
+          child.on('close', (code) =>
+            code === 0
+              ? resolveImport()
+              : rejectImport(new Error(`Database import exited with code ${code ?? 'null'}.`)),
+          );
+        });
+      } finally {
+        await input.close();
+      }
     },
     resolveDns: async (host): Promise<{ a: string[]; aaaa: string[] }> => {
       const a = await resolve4(host).catch(() => [] as string[]);

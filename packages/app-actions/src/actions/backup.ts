@@ -606,6 +606,13 @@ async function instanceBackupOwned(
   const seq = opts.seq ?? nextBackupSeq(existing, instanceId, new Date(createdAt));
   const backupId = makeBackupId(instanceId, new Date(createdAt), seq);
   const backupDir = path.join(paths.backupsDir, backupId);
+  // A backup without its manifest cannot be restored and retention skips it, so
+  // its dump with all personal data would stay for good (F829). Never touches a
+  // folder that was there before this backup.
+  const discardUnfinished = async (): Promise<void> => {
+    if (existing.includes(backupId)) return;
+    await rm(backupDir, { recursive: true, force: true }).catch(() => undefined);
+  };
 
   const includedAreas = ['database', 'manifest', 'lock'];
   const step = async (phase: string, detail: string): Promise<void> => {
@@ -641,8 +648,11 @@ async function instanceBackupOwned(
 
     // 1. Database dump (mysqldump runs in the db container).
     await step('database', 'Dumping database…');
-    const { stdout: dump } = await deps.runner.run(paths.dir, ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD]);
-    await writeFile(path.join(backupDir, 'database.sql'), dump);
+    await deps.runner.runToFile(
+      paths.dir,
+      ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD],
+      path.join(backupDir, 'database.sql'),
+    );
 
     // 2. Metadata snapshots (manifest + lock + redacted env + compose copy).
     await step('metadata', 'Snapshotting manifest, lock, env & compose…');
@@ -674,6 +684,7 @@ async function instanceBackupOwned(
   } catch (err) {
     failed = true;
     failure = err;
+    await discardUnfinished();
   }
 
   // The writers come back whether or not the backup worked. A resume that fails
@@ -701,20 +712,26 @@ async function instanceBackupOwned(
   if (failed) throw withResumeProblems(failure, resumeProblems);
 
   await step('manifest', 'Writing backup manifest & checksums…');
-  const files = await hashFilesIn(backupDir, ['backup-manifest.json']);
-  const backupManifest = buildBackupManifest({
-    instanceId,
-    tpfwbVersion: manifest.versions.tpfwb,
-    migrationVersion: lock.core.migrationVersion,
-    plugins: manifest.installedPlugins,
-    mode,
-    origin: opts.origin ?? 'manual',
-    includedAreas,
-    files,
-    createdAt,
-    seq,
-  });
-  await writeFile(path.join(backupDir, 'backup-manifest.json'), JSON.stringify(backupManifest, null, 2));
+  let backupManifest: BackupManifest;
+  try {
+    const files = await hashFilesIn(backupDir, ['backup-manifest.json']);
+    backupManifest = buildBackupManifest({
+      instanceId,
+      tpfwbVersion: manifest.versions.tpfwb,
+      migrationVersion: lock.core.migrationVersion,
+      plugins: manifest.installedPlugins,
+      mode,
+      origin: opts.origin ?? 'manual',
+      includedAreas,
+      files,
+      createdAt,
+      seq,
+    });
+    await writeFile(path.join(backupDir, 'backup-manifest.json'), JSON.stringify(backupManifest, null, 2));
+  } catch (err) {
+    await discardUnfinished();
+    throw err;
+  }
 
   // The backup itself is good, but an instance left paused or in maintenance
   // mode must never look like a clean success: say so, and say how to fix it.

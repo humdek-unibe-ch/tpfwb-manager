@@ -5,7 +5,7 @@
  * applies it (never destructive to volumes); clone copies a source instance
  * read-only into a fresh, credential-isolated target.
  */
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { PLUGIN_ARTIFACT_VOLUMES, UPLOAD_VOLUMES, formatTrustedKeysEnv } from '@tpfwb/manager-schemas';
 import type { BackupManifest, InstanceLock, InstanceManifest } from '@tpfwb/manager-schemas';
@@ -43,12 +43,12 @@ import {
 import {
   APP_DB_DUMP_CMD,
   copyAdminPasswordToClone,
+  hashFile,
   importDatabaseWithRetry,
   readManifestFriendly,
   releaseShapesFromLock,
   restorePluginStateAfterRecreate,
   secretGenOptions,
-  sha256Hex,
   waitForMysqlReady,
   type ActionDeps,
   type OperationProgress,
@@ -84,6 +84,8 @@ export async function instanceRestore(
   secretsWritten?: string[];
   migrated?: boolean;
   pluginsRemounted?: boolean;
+  /** Why the plugins could not be mounted; the restore itself still counts. */
+  pluginsError?: string;
   health?: HealthReport;
 }> {
   const paths = instancePaths(instanceId, deps.root);
@@ -113,8 +115,8 @@ export async function instanceRestore(
   await step('verify', 'Verifying backup integrity (recomputing checksums)…');
   const actualHashes: Record<string, string> = {};
   for (const f of backupManifest.files) {
-    const buf = await readFile(path.join(backupDir, f.path)).catch(() => null);
-    if (buf) actualHashes[f.path] = sha256Hex(buf);
+    const hashed = await hashFile(path.join(backupDir, f.path)).catch(() => null);
+    if (hashed) actualHashes[f.path] = hashed.sha256;
   }
 
   const req: RestoreRequest = {
@@ -267,7 +269,7 @@ export async function instanceRestore(
   // not loaded). Re-extract the composer-state snapshot from the plugin volume
   // into backend/worker/scheduler and restart them so the plugin runtime and
   // its public ESM artifacts are served again. Best-effort (never throws).
-  const pluginsRemounted = await restorePluginStateAfterRecreate(
+  const plugins = await restorePluginStateAfterRecreate(
     deps,
     instanceId,
     restoredManifest.versions.tpfwb,
@@ -318,7 +320,8 @@ export async function instanceRestore(
     secretsRegenerated,
     ...(secretsWritten ? { secretsWritten } : {}),
     migrated,
-    pluginsRemounted,
+    pluginsRemounted: plugins.restored,
+    ...(plugins.error !== undefined ? { pluginsError: plugins.error } : {}),
     health,
   };
 }
@@ -332,7 +335,6 @@ export interface CloneCliOptions {
   targetDomain?: string;
   /** Local-mode clones need their own published localhost port. */
   targetLocalPort?: number;
-  preserveVersions?: boolean;
   copyUploads?: boolean;
   copyPluginArtifacts?: boolean;
   /** When true, build + populate the clone (else plan only). */
@@ -355,7 +357,15 @@ export async function instanceClone(
   sourceInstanceId: string,
   targetInstanceId: string,
   opts: CloneCliOptions,
-): Promise<{ plan: ClonePlan; executed?: boolean; secretsWritten?: string[]; health?: HealthReport }> {
+): Promise<{
+  plan: ClonePlan;
+  executed?: boolean;
+  secretsWritten?: string[];
+  pluginsRemounted?: boolean;
+  /** Why the plugins could not be mounted; the clone itself still counts. */
+  pluginsError?: string;
+  health?: HealthReport;
+}> {
   const sourceManifest = await readManifestFriendly(deps, sourceInstanceId);
   const sourceLock = await new LockStore(sourceInstanceId, deps.root).read();
   const mode = sourceManifest.mode;
@@ -373,7 +383,6 @@ export async function instanceClone(
     sourceInstanceId,
     targetInstanceId,
     targetDomain,
-    preserveVersionsFromLock: opts.preserveVersions ?? true,
     generateNewSecrets: true,
     copyUploads: opts.copyUploads ?? true,
     copyPluginArtifacts: opts.copyPluginArtifacts ?? true,
@@ -459,36 +468,39 @@ export async function instanceClone(
     secretIO: deps.secretIO,
   });
 
-  // Copy persistent volumes from the source (read-only) into the new target volumes.
-  if (plan.copyUploads || plan.copyPluginArtifacts) {
-    await phase('volumes', 'Copying uploads and plugin artifacts from the source (read-only).');
-  }
-  if (plan.copyUploads) {
-    for (const volume of UPLOAD_VOLUMES) {
-      await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
-    }
-  }
-  if (plan.copyPluginArtifacts) {
-    for (const volume of PLUGIN_ARTIFACT_VOLUMES) {
-      await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
-    }
-  }
-
-  // Bring up the clone's MySQL, then copy the database from the (untouched)
-  // source via a read-only dump piped into the clone.
-  await phase('database', 'Copying the database from the source into the clone (source stays running).');
-  await deps.runner.run(targetPaths.dir, [...composeCommands.upDetached(), 'mysql']);
-  await waitForMysqlReady(deps, targetPaths.dir);
-  const { stdout: dump } = await deps.runner.run(sourcePaths.dir, ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD]);
-  await mkdir(targetPaths.backupsDir, { recursive: true });
+  await phase('volumes', 'Copying the source: database dump first, then uploads and plugin artifacts (read-only).');
   const tmpDump = path.join(targetPaths.backupsDir, 'clone-source.sql');
-  await writeFile(tmpDump, dump);
-  await importDatabaseWithRetry(deps, targetPaths.dir, tmpDump);
-  await rm(tmpDump, { force: true });
+  try {
+    // The database comes first because the source keeps running: a file uploaded
+    // in between is then only an unused file, never a record without its file.
+    await mkdir(targetPaths.backupsDir, { recursive: true });
+    await deps.runner.runToFile(sourcePaths.dir, ['exec', '-T', 'mysql', 'sh', '-lc', APP_DB_DUMP_CMD], tmpDump);
+    if (plan.copyUploads) {
+      for (const volume of UPLOAD_VOLUMES) {
+        await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
+      }
+    }
+    if (plan.copyPluginArtifacts) {
+      for (const volume of PLUGIN_ARTIFACT_VOLUMES) {
+        await deps.copyVolume(`${sourceProject}_${volume}`, `${targetProject}_${volume}`);
+      }
+    }
 
-  // Bring the full clone stack up and health-check it.
+    await phase('database', 'Importing the database into the clone.');
+    await deps.runner.run(targetPaths.dir, [...composeCommands.upDetached(), 'mysql']);
+    await waitForMysqlReady(deps, targetPaths.dir);
+    await importDatabaseWithRetry(deps, targetPaths.dir, tmpDump);
+  } finally {
+    // The dump holds all personal data of the source: it never outlives the copy.
+    await rm(tmpDump, { force: true });
+  }
+
+  // Bring the full clone stack up, mount the copied plugins and health-check it.
   await phase('recreate', 'Starting the full clone stack.');
   await deps.runner.run(targetPaths.dir, composeCommands.upDetached());
+  const plugins: { restored: boolean; error?: string } = plan.copyPluginArtifacts
+    ? await restorePluginStateAfterRecreate(deps, targetInstanceId, sourceManifest.versions.tpfwb)
+    : { restored: false };
   await phase('health', 'Running health checks on the clone.');
   const health = evaluateHealth(
     targetInstanceId,
@@ -496,5 +508,12 @@ export async function instanceClone(
     deps.now,
   );
 
-  return { plan, executed: true, secretsWritten, health };
+  return {
+    plan,
+    executed: true,
+    secretsWritten,
+    pluginsRemounted: plugins.restored,
+    ...(plugins.error !== undefined ? { pluginsError: plugins.error } : {}),
+    health,
+  };
 }

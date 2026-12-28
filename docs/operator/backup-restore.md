@@ -3,7 +3,7 @@
 Audience: Server operators
 Status: Active
 Applies to: `tpfwb-manager` (manager tool `0.1.0+`)
-Last verified: 2026-12-22
+Last verified: 2026-12-24
 Source of truth: `apps/cli/src/commands/instance.ts`, `packages/app-actions/src/actions/backup.ts`, `packages/backup/src`
 
 Backups are **checksummed** and cover every required area. Restores are
@@ -63,6 +63,17 @@ A backup is written in one of two **modes**; the manifest records which one.
 | `maintenance` | Default for manual, pre-update and pre-restore backups | The site is put in maintenance mode (visitors get the maintenance page, normal API requests get a 503; health, login and system management stay reachable) and `worker` and `scheduler` pause while the database is dumped and the volumes are archived. Everything is undone afterwards, also when the backup fails. The backend and frontend keep running. | Yes: no database row without its file |
 | `online` | Scheduled nightly backups, and `--online` (CLI) or **Online (no downtime)** (web console) | Nothing is paused. | No: an upload or delete during the backup can leave the dump and the archives slightly apart |
 
+Before a `maintenance` backup copies anything, it waits until `worker` and
+`scheduler` have finished what they are running: a plugin install or a scheduled
+job is no longer cut off. When nothing runs, this takes a moment; otherwise it
+can take up to 16 minutes, and the site stays closed during that time. An
+instance gets this waiting time when its `compose.yaml` is written again, for
+example by the next core update. An `online` backup pauses nothing and does not
+wait.
+
+A backup that fails leaves no folder behind: the database dump it had already
+written is deleted again.
+
 If the backend does not answer (a broken instance still has to be backed up
 before a repair or restore), the manager stops `backend`, `worker` and
 `scheduler` for the backup instead, starts them again, and waits up to 60 s
@@ -103,7 +114,9 @@ is refused before the stack is stopped.
 
 ### Same instance (default)
 
-Restores in place. Existing secrets are **preserved**. If an update stopped
+Restores in place. Existing secrets are **preserved**. The database is emptied
+before the backup is imported, so it is exactly as it was: tables made after the
+backup, for example by a plugin installed later, are **removed**. If an update stopped
 after the new version was put in place, this restore opens the site again and
 removes the leftover journal (see [update](update.md)):
 
@@ -111,6 +124,12 @@ removes the leftover journal (see [update](update.md)):
 tpfwb-manager instance restore website1 backup-20260608-website1-001 --apply
 # "Same-instance restore: existing secrets preserved in place."
 ```
+
+The restore also mounts the instance's plugins again. If that fails, the restore
+itself still counts, and you see
+`Warning: the plugins could not be mounted: <reason>`. Disable the instance and
+enable it again to retry (see
+[Clone and remove](clone-remove.md#enable-bring-a-stopped-instance-back)).
 
 ### Restore as a clone
 
@@ -131,6 +150,40 @@ explicitly acknowledge it:
 ```bash
 tpfwb-manager instance restore website1 <backupId> --disaster-recovery-import --apply
 ```
+
+## When the server is lost
+
+A backup holds **no secrets**, on purpose: whoever gets a copy of a backup does
+not get the passwords and keys of the instance. It does hold all content and
+personal data, so keep the copies in a safe place.
+
+Before it happens: copy the backup folders,
+`<root>/instances/<id>/backups/<backupId>/`, to another machine regularly. A
+backup that is only on the lost server is lost too.
+
+On the new server:
+
+1. Install the manager and prepare the server (see
+   [Install](install.md)).
+2. Install an instance with the **same id** and the **same version** as the lost
+   one. Both are in `tpfwb.instance.json` in the backup folder.
+3. Copy the backup folder into `<root>/instances/<id>/backups/`.
+4. Look at the plan, then apply it:
+
+   ```bash
+   tpfwb-manager instance restore website1 <backupId>
+   tpfwb-manager instance restore website1 <backupId> --apply
+   ```
+
+5. Check the result with `tpfwb-manager instance health website1`.
+
+Afterwards:
+
+- All content, accounts, answers and uploaded files are back.
+- Everyone signs in again, with the same password as before.
+- Enter the **secret plugin settings** (for example a licence key) and the
+  **Firebase keys** on the Push apps screen again. The key that encrypts them
+  belonged to the lost server.
 
 ## Restore modes at a glance
 

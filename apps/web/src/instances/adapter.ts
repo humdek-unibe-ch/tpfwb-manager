@@ -479,6 +479,11 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
       }
       for (const step of res.plan.steps) await ctx.log(`plan: ${step}`);
       if (res.migrated) await ctx.log('Ran forward migrations (restored DB head differed from running code).');
+      if (res.pluginsError) {
+        await ctx.log(
+          `Warning: the plugins could not be mounted: ${res.pluginsError} Disable the instance and enable it again to retry.`,
+        );
+      }
       return {
         restoredFrom: req.backupId,
         ...(preRestoreBackupId ? { preRestoreBackupId } : {}),
@@ -501,6 +506,11 @@ export function buildInstanceActions(opts: BuildInstanceActionsOptions): Manager
           await ctx.setPhase(phase);
         },
       });
+      if (res.pluginsError) {
+        await ctx.log(
+          `Warning: the plugins could not be mounted: ${res.pluginsError} Disable the instance and enable it again to retry.`,
+        );
+      }
       return {
         targetInstanceId: req.targetInstanceId,
         executed: res.executed ?? false,
